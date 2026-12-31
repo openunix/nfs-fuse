@@ -6,8 +6,9 @@ Third-party test suites, as git submodules (not built by `make`).
 |---|---|---|
 | `pjdfstest-c` | https://github.com/pjd/pjdfstest | C helper + shell/`prove` tests |
 | `pjdfstest-rust` | https://github.com/saidsay-so/pjdfstest | Rust rewrite, in its `rust/` directory |
+| `xfstests` | https://github.com/kdave/xfstests.git | Filesystem regression suite (`./check`); results in issue #33 |
 
-Fetch with `git submodule update --init contrib/pjdfstest-c contrib/pjdfstest-rust`.
+Fetch with `git submodule update --init contrib/pjdfstest-c contrib/pjdfstest-rust contrib/xfstests`.
 
 ## Running them on an NFSv4 mount
 

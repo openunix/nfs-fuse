@@ -4,3 +4,6 @@
 [submodule "contrib/pjdfstest-rust"]
 	path = contrib/pjdfstest-rust
 	url = https://github.com/saidsay-so/pjdfstest
+[submodule "contrib/xfstests"]
+	path = contrib/xfstests
+	url = https://github.com/kdave/xfstests.git
