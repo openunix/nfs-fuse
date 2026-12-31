@@ -320,7 +320,7 @@ GNU autotools (`./autogen.sh && ./configure && make`).
 | libnfs 5.0.2 or later | NFSv4 transport, public API only ([README.libnfs](../README.libnfs)). |
 | GSSAPI headers | checked at configure time |
 
-CI (`.github/workflows/ubuntu-build.yml`) builds once with the distribution's libnfs-dev and once with libnfs 5.0.3 from source, starts
+CI (`.github/workflows/ubuntu-build.yml`) builds once with the distribution's libnfs-dev and once with the latest upstream libnfs (master) built from source, starts
 `nfs-kernel-server`, and runs `make check` and `make distcheck`.
 
 ## 14. Testing

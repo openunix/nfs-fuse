@@ -35,7 +35,12 @@ LT_INIT
 AC_CHECK_LIB([fuse3], [fuse_session_mount], [], [AC_MSG_ERROR([You need libfuse3 to run.])])
 AC_CHECK_LIB([tirpc], [clnt_tp_create], [], [AC_MSG_ERROR([You need libtirpc to run.])])
 
-AC_CHECK_LIB([nfs], [rpc_nfs4_compound_async2], [], [AC_MSG_ERROR([You need libnfs 5.0.2 or later.])])
+# libnfs 5.0.x has rpc_nfs4_compound_async2(), newer ones (the master branch)
+# have rpc_nfs4_compound_task2().
+AC_CHECK_LIB([nfs], [rpc_nfs4_compound_task2],
+	[LIBS="-lnfs $LIBS"
+	 AC_DEFINE([HAVE_RPC_NFS4_COMPOUND_TASK2], [1], [libnfs has rpc_nfs4_compound_task2()])],
+	[AC_CHECK_LIB([nfs], [rpc_nfs4_compound_async2], [], [AC_MSG_ERROR([You need libnfs 5.0.2 or later.])])])
 
 # Only the public API of libnfs is used (the XDR types, rpc_nfs4_compound_async2,
 # the connection calls), so any 5.0.2 or later will do.
