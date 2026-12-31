@@ -171,7 +171,48 @@ Unmount now destroys the libnfs context.
    returns nothing (`find` sees only `.`), while subdirectories list fine. NFSv4
    does not have this problem.
 
-## 10. Decision log
+## 10. The libnfs copy, and how it is built
+
+Details and file list: `README.libnfs` in the repository root. Summary:
+
+* **What is copied.** Nine files from libnfs 5.0.3 (commit `64c22dc`), with
+  upstream's paths kept: `lib/nfs_v4.c`, `lib/libnfs-sync.c`, `lib/libnfs.c`,
+  `lib/init.c`, `include/libnfs-private.h`, `include/libnfs-multithreading.h`,
+  `include/slist.h`, `nfs/libnfs-raw-nfs.h`, `nfs4/libnfs-raw-nfs4.h`. Six are
+  byte-identical to the tag.
+* **What we changed.** About 190 lines in three files, all for the mount path:
+  `nfs4_mount_async2()` and `nfs4_dec_getattr()` in `nfs_v4.c`, `nfs_mount2()`
+  and `try_mount()` in `libnfs-sync.c`, and one rename in `libnfs-private.h`.
+  They return the root file handle and attributes, which the public API does not.
+* **What is built.** Only `nfs_v4.c` and `libnfs-sync.c`, into `libnfsi.a`
+  (`lib/Makefile.am`). The rest of libnfs (RPC layer, XDR, NFSv3) comes from the
+  installed library, linked with `-lnfs`; `configure.ac` checks for
+  `rpc_nfs4_compound_async2`.
+* **Consequence: the installed library must be exactly 5.0.3.** The copied code
+  uses libnfs' private structures (`struct rpc_context`, `struct nfs_context`).
+  Building against Ubuntu's libnfs 5.0.2 compiles and links, then every NFSv4
+  mount segfaults at start (tried in a CI branch, PR #2, closed). So CI builds
+  the 5.0.3 tag from source.
+* **CI changes this needed.** Building libnfs 5.0.3 on current `ubuntu-latest`
+  needs `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4) and
+  `-DCMAKE_C_FLAGS="-include sys/uio.h"` (newer gcc rejects the implicit
+  `writev`). The workflow also starts `nfs-kernel-server` before `make check`,
+  and `make check` / `make distcheck` run with `VERBOSE=1`.
+* **Tests in CI.** t0012 accepts `nfs-server` or `nfs-kernel-server`, and
+  re-runs itself under `sudo -n` when not root. Running it in CI exposed that
+  the fattr debug log printed nanoseconds without zero padding, which made t0011
+  fail about one run in ten; fixed with `%09ld`.
+* **Not synced with upstream, on purpose.** A trial three-way merge to 8.1.0
+  gave 5 conflicts (4 in `nfs_v4.c`, 1 in `libnfs-sync.c`); 198 upstream commits
+  touch these files; and 8.x expects newer versions of files we do not copy, so
+  it would also force a newer installed libnfs. The gain (NFSv4.1/4.2, Kerberos)
+  is not needed by the NFSv4.0 client.
+* **Direction.** The mount handshake in `nfs_v4.c` is the main thing keeping
+  libnfs in the build. Part 2 needs our own client-ID state anyway (its
+  section 4); replacing libnfs' transport and mount with our own is the way to
+  drop the dependency, and is not proposed in this document.
+
+## 11. Decision log
 
 | Decision | Alternatives | Why |
 |---|---|---|
@@ -179,6 +220,7 @@ Unmount now destroys the libnfs context.
 | Table of function pointers per mount | `if (version == 4)` in every handler | one place to extend; v3 untouched |
 | Two translation units split on the XDR clash | `#define` tricks to rename types | fragile; the split also gives a clean interface |
 | Own GETATTR for the root | trust libnfs' `fattr` | its `valid` bits are not set the way the inode layer expects, and it was never exercised |
+| Keep the libnfs 5.0.3 copy, do not sync to 8.x | merge to 8.1.0; distro `libnfs-dev` | see 10: private structs tie it to one exact version; 8.x gains nothing for v4.0 |
 | Anonymous stateid for reads | `OPEN` by remembered name | state is deferred to Part 2 where writes force it |
 
 ---
