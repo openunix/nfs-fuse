@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * xcommon.c - various functions put together to avoid basic error checking.
  *

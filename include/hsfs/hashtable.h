@@ -1,214 +1,71 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Statically sized hash table implementation
- * (C) 2012  Sasha Levin <levinsasha928@gmail.com>
+ * Fixed size hash tables: an array of hlist_head whose size is a power of
+ * two.  Written for nfs-fuse.
  */
 
-#ifndef _LINUX_HASHTABLE_H
-#define _LINUX_HASHTABLE_H
+#ifndef _HSFS_HASHTABLE_H
+#define _HSFS_HASHTABLE_H
 
-#if defined(CONFIG_TREE_RCU) || defined(CONFIG_PREEMPT_RCU)
-# define __HAVE_RCU__
-#include <linux/list.h>
-#include <linux/types.h>
-#include <linux/kernel.h>
-#include <linux/hash.h>
-#include <linux/rculist.h>
-#else
-# include <hsfs/list.h>
-# include <hsfs/hash.h>
-#endif
-
-#define DEFINE_HASHTABLE(name, bits)						\
-	struct hlist_head name[1 << (bits)] =					\
-			{ [0 ... ((1 << (bits)) - 1)] = HLIST_HEAD_INIT }
-
-#define DECLARE_HASHTABLE(name, bits)                                   	\
-	struct hlist_head name[1 << (bits)]
+#include <hsfs/types.h>
+#include <hsfs/list.h>
+#include <hsfs/hash.h>
 
 #ifndef ARRAY_SIZE
 # define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
-#endif	/* ARRAY_SIZE */
+#endif
+
+/* name is a real array, not a pointer: its size is found at compile time */
+#define DECLARE_HASHTABLE(name, bits) struct hlist_head name[1 << (bits)]
 
 #define HASH_SIZE(name) (ARRAY_SIZE(name))
 #define HASH_BITS(name) ilog2(HASH_SIZE(name))
 
-/* Use hash_32 when possible to allow for fast 32bit hashing in 64bit kernels. */
-#define hash_min(val, bits)							\
-({										\
-	sizeof(val) <= 4 ?							\
-	hash_32(val, bits) :							\
-	hash_long(val, bits);							\
-})
+/* 32 bit keys use the cheaper 32 bit hash */
+#define hash_min(val, bits) \
+	(sizeof(val) <= 4 ? hash_32((u32)(val), bits) : hash_long(val, bits))
 
-static inline void __hash_init(struct hlist_head *ht, unsigned int sz)
+static inline void hash_init_(struct hlist_head *ht, unsigned int size)
 {
 	unsigned int i;
 
-	for (i = 0; i < sz; i++)
+	for (i = 0; i < size; i++)
 		INIT_HLIST_HEAD(&ht[i]);
 }
 
-/**
- * hash_init - initialize a hash table
- * @hashtable: hashtable to be initialized
- *
- * Calculates the size of the hashtable from the given parameter, otherwise
- * same as hash_init_size.
- *
- * This has to be a macro since HASH_BITS() will not work on pointers since
- * it calculates the size during preprocessing.
- */
-#define hash_init(hashtable) __hash_init(hashtable, HASH_SIZE(hashtable))
+#define hash_init(table) hash_init_(table, HASH_SIZE(table))
 
-/**
- * hash_add - add an object to a hashtable
- * @hashtable: hashtable to add to
- * @node: the &struct hlist_node of the object to be added
- * @key: the key of the object to be added
- */
-#define hash_add(hashtable, node, key)						\
-	hlist_add_head(node, &hashtable[hash_min(key, HASH_BITS(hashtable))])
+#define hash_add(table, node, key) \
+	hlist_add_head(node, &(table)[hash_min(key, HASH_BITS(table))])
 
-#ifdef __HAVE_RCU__
-/**
- * hash_add_rcu - add an object to a rcu enabled hashtable
- * @hashtable: hashtable to add to
- * @node: the &struct hlist_node of the object to be added
- * @key: the key of the object to be added
- */
-#define hash_add_rcu(hashtable, node, key)					\
-	hlist_add_head_rcu(node, &hashtable[hash_min(key, HASH_BITS(hashtable))])
-#endif	/* __HAVE_RCU__ */
-
-/**
- * hash_hashed - check whether an object is in any hashtable
- * @node: the &struct hlist_node of the object to be checked
- */
-static inline bool hash_hashed(struct hlist_node *node)
+static inline int hash_hashed(const struct hlist_node *node)
 {
 	return !hlist_unhashed(node);
 }
 
-static inline bool __hash_empty(struct hlist_head *ht, unsigned int sz)
-{
-	unsigned int i;
-
-	for (i = 0; i < sz; i++)
-		if (!hlist_empty(&ht[i]))
-			return false;
-
-	return true;
-}
-
-/**
- * hash_empty - check whether a hashtable is empty
- * @hashtable: hashtable to check
- *
- * This has to be a macro since HASH_BITS() will not work on pointers since
- * it calculates the size during preprocessing.
- */
-#define hash_empty(hashtable) __hash_empty(hashtable, HASH_SIZE(hashtable))
-
-/**
- * hash_del - remove an object from a hashtable
- * @node: &struct hlist_node of the object to remove
- */
 static inline void hash_del(struct hlist_node *node)
 {
 	hlist_del_init(node);
 }
 
-#ifdef __HAVE_RCU__
-/**
- * hash_del_rcu - remove an object from a rcu enabled hashtable
- * @node: &struct hlist_node of the object to remove
- */
-static inline void hash_del_rcu(struct hlist_node *node)
-{
-	hlist_del_init_rcu(node);
-}
-#endif	/* __HAVE_RCU__ */
+/* all objects of the table; bkt is the bucket counter */
+#define hash_for_each(table, bkt, node, obj, member)				\
+	for ((bkt) = 0, (node) = NULL;						\
+	     (node) == NULL && (bkt) < HASH_SIZE(table); (bkt)++)		\
+		hlist_for_each_entry(obj, node, &(table)[bkt], member)
 
-/**
- * hash_for_each - iterate over a hashtable
- * @name: hashtable to iterate
- * @bkt: integer to use as bucket loop cursor
- * @node: the &struct list_head to use as a loop cursor for each entry
- * @obj: the type * to use as a loop cursor for each entry
- * @member: the name of the hlist_node within the struct
- */
-#define hash_for_each(name, bkt, node, obj, member)				\
-	for ((bkt) = 0, node = NULL; node == NULL && (bkt) < HASH_SIZE(name); (bkt)++)\
-		hlist_for_each_entry(obj, node, &name[bkt], member)
+#define hash_for_each_safe(table, bkt, node, tmp, obj, member)			\
+	for ((bkt) = 0, (node) = NULL;						\
+	     (node) == NULL && (bkt) < HASH_SIZE(table); (bkt)++)		\
+		hlist_for_each_entry_safe(obj, node, tmp, &(table)[bkt], member)
 
-#ifdef __HAVE_RCU__
-/**
- * hash_for_each_rcu - iterate over a rcu enabled hashtable
- * @name: hashtable to iterate
- * @bkt: integer to use as bucket loop cursor
- * @node: the &struct list_head to use as a loop cursor for each entry
- * @obj: the type * to use as a loop cursor for each entry
- * @member: the name of the hlist_node within the struct
- */
-#define hash_for_each_rcu(name, bkt, node, obj, member)				\
-	for ((bkt) = 0, node = NULL; node == NULL && (bkt) < HASH_SIZE(name); (bkt)++)\
-		hlist_for_each_entry_rcu(obj, node, &name[bkt], member)
-#endif	/* __HAVE_RCU__ */
+/* the objects in the bucket that key hashes to (they may differ in key) */
+#define hash_for_each_possible(table, obj, node, member, key)			\
+	hlist_for_each_entry(obj, node,						\
+		&(table)[hash_min(key, HASH_BITS(table))], member)
 
-/**
- * hash_for_each_safe - iterate over a hashtable safe against removal of
- * hash entry
- * @name: hashtable to iterate
- * @bkt: integer to use as bucket loop cursor
- * @node: the &struct list_head to use as a loop cursor for each entry
- * @tmp: a &struct used for temporary storage
- * @obj: the type * to use as a loop cursor for each entry
- * @member: the name of the hlist_node within the struct
- */
-#define hash_for_each_safe(name, bkt, node, tmp, obj, member)			\
-	for ((bkt) = 0, node = NULL; node == NULL && (bkt) < HASH_SIZE(name); (bkt)++)\
-		hlist_for_each_entry_safe(obj, node, tmp, &name[bkt], member)
-
-/**
- * hash_for_each_possible - iterate over all possible objects hashing to the
- * same bucket
- * @name: hashtable to iterate
- * @obj: the type * to use as a loop cursor for each entry
- * @node: the &struct list_head to use as a loop cursor for each entry
- * @member: the name of the hlist_node within the struct
- * @key: the key of the objects to iterate over
- */
-#define hash_for_each_possible(name, obj, node, member, key)			\
-	hlist_for_each_entry(obj, node,	&name[hash_min(key, HASH_BITS(name))], member)
-
-#ifdef __HAVE_RCU__
-/**
- * hash_for_each_possible_rcu - iterate over all possible objects hashing to the
- * same bucket in an rcu enabled hashtable
- * in a rcu enabled hashtable
- * @name: hashtable to iterate
- * @obj: the type * to use as a loop cursor for each entry
- * @node: the &struct list_head to use as a loop cursor for each entry
- * @member: the name of the hlist_node within the struct
- * @key: the key of the objects to iterate over
- */
-#define hash_for_each_possible_rcu(name, obj, node, member, key)		\
-	hlist_for_each_entry_rcu(obj, node, &name[hash_min(key, HASH_BITS(name))], member)
-#endif	/* __HAVE_RCU__ */
-
-/**
- * hash_for_each_possible_safe - iterate over all possible objects hashing to the
- * same bucket safe against removals
- * @name: hashtable to iterate
- * @obj: the type * to use as a loop cursor for each entry
- * @node: the &struct list_head to use as a loop cursor for each entry
- * @tmp: a &struct used for temporary storage
- * @member: the name of the hlist_node within the struct
- * @key: the key of the objects to iterate over
- */
-#define hash_for_each_possible_safe(name, obj, node, tmp, member, key)		\
+#define hash_for_each_possible_safe(table, obj, node, tmp, member, key)		\
 	hlist_for_each_entry_safe(obj, node, tmp,				\
-		&name[hash_min(key, HASH_BITS(name))], member)
+		&(table)[hash_min(key, HASH_BITS(table))], member)
 
-
-#endif
+#endif /* _HSFS_HASHTABLE_H */

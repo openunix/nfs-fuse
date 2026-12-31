@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
  * This file is part of nfs-fuse, the FUSE implementation of NFS Client.
  * Copyright (C) 2024 by Feng Shuo <steve.shuo.feng@gmail.com>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "hsi_nfs3.h"
 
 #ifdef HSFS_NFS3_TEST

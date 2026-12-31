@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*hsx_fuse_read.c*/
 
 #include <errno.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <hsfs/err.h>
 #include "hsi_nfs3.h"
 #ifdef HSFS_NFS3_TEST
@@ -66,8 +67,8 @@ int hsi_nfs3_mkdir (struct hsfs_inode *parent, struct hsfs_inode **new,
 
 	*new = hsi_nfs3_handle_create(sb, &clnt_res.diropres3_u.resok);
 	if(IS_ERR(*new)){
-		*new = NULL;
 		err = PTR_ERR(*new);
+		*new = NULL;
 	}
 
 outfree:

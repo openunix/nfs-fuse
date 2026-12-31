@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifdef HSFS_NFS3_TEST
 # include <rpc/rpc.h>
 # include <libgen.h>

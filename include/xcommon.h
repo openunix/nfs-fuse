@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * xcommon.h -- Support function prototypes. Functions are in xcommon.c.
  *

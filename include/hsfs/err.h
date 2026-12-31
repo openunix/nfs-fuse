@@ -1,86 +1,70 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 /*
- * Copyright (C) 2012 Feng Shuo <steve.shuo.feng@gmail.com>
+ * Copyright (C) 2012-2026 Feng Shuo <steve.shuo.feng@gmail.com>
  *
- * This file is part of HSFS and based on linux include/linux/err.h
+ * This file is part of nfs-fuse.
  *
- * HSFS is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation, either version 2 of the License, or
- * (at your option) any later version.
+ * nfs-fuse is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free
+ * Software Foundation, either version 3 of the License, or (at your option)
+ * any later version.
  *
- * HSFS is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * nfs-fuse is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
  *
- * You should have received a copy of the GNU General Public License
- * along with HSFS.  If not, see <http://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU General Public License along
+ * with nfs-fuse.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/*
+ * Returning an error code in a pointer.
+ *
+ * ERR_PTR(e) is an address a few bytes above the object bad_hsfs_inode, which
+ * is never used for anything else; the distance is the error number.  A
+ * pointer is an error when it points into that small window.  Error numbers
+ * are given as errno values of either sign, and PTR_ERR() returns the
+ * positive number.
  */
 
 #ifndef _HSFS_ERR_H
 #define _HSFS_ERR_H
 
 #include <errno.h>
-#include <assert.h>
+#include <stdint.h>
 
 #include <hsfs.h>
 
 extern struct hsfs_inode bad_hsfs_inode;
 
-#define MAX_ERRNO (sizeof(bad_hsfs_inode))
+/* the largest error number that fits in the window */
+#define MAX_ERRNO ((long)sizeof(bad_hsfs_inode) - 1)
 
-#define IS_ERR_VALUE(x) unlikely((x) >= (unsigned long)-MAX_ERRNO)
-
-static inline void * ERR_PTR(long error)
+static inline void *ERR_PTR(long error)
 {
-	unsigned long tmp = (long)&bad_hsfs_inode;
+	long e = error < 0 ? -error : error;
 
-	if (error < 0)
-		tmp -= error;
-	else
-		tmp -= error;
-
-	assert(tmp < (unsigned long)(&bad_hsfs_inode + 1));
-	return (void *)tmp;
+	if (e > MAX_ERRNO)
+		e = MAX_ERRNO;
+	return (char *)&bad_hsfs_inode + e;
 }
 
 static inline long PTR_ERR(const void *ptr)
 {
-	return (long) ptr - (long)&bad_hsfs_inode;
+	return (long)((const char *)ptr - (const char *)&bad_hsfs_inode);
 }
 
 static inline long IS_ERR(const void *ptr)
 {
-	return IS_ERR_VALUE((unsigned long)ptr);
+	uintptr_t off = (uintptr_t)ptr - (uintptr_t)&bad_hsfs_inode;
+
+	return off > 0 && off <= (uintptr_t)MAX_ERRNO;
 }
 
 static inline long IS_ERR_OR_NULL(const void *ptr)
 {
-	return !ptr || IS_ERR_VALUE((unsigned long)ptr);
+	return !ptr || IS_ERR(ptr);
 }
 
-#if 0
-/**
- * ERR_CAST - Explicitly cast an error-valued pointer to another pointer type
- * @ptr: The pointer to cast.
- *
- * Explicitly cast an error-valued pointer to another pointer type in such a
- * way as to make it clear that's what's going on.
- */
-static inline void * __must_check ERR_CAST(const void *ptr)
-{
-	/* cast away the const */
-	return (void *) ptr;
-}
-
-static inline int __must_check PTR_RET(const void *ptr)
-{
-	if (IS_ERR(ptr))
-		return PTR_ERR(ptr);
-	else
-		return 0;
-}
-
-#endif
-
-#endif /* _LINUX_ERR_H */
+#endif /* _HSFS_ERR_H */

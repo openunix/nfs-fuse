@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * This file is part of nfs-fuse, the FUSE implementation of NFS Client.
  *
@@ -466,7 +467,7 @@ static int hsi_nfs4_lookup(struct hsfs_inode *parent, struct hsfs_inode **new,
 
 	child = hsi_nfs_fhget(sb, &a.fh, &a.fattr);
 	if (IS_ERR(child))
-		return -PTR_ERR(child);
+		return PTR_ERR(child);
 	note_name(child, parent, name);
 	*new = child;
 	return 0;
@@ -901,7 +902,7 @@ static int inode_from(struct hsfs_super *sb, struct h4_attr *raw,
 		return EIO;
 	child = hsi_nfs_fhget(sb, &a.fh, &a.fattr);
 	if (IS_ERR(child))
-		return -PTR_ERR(child);
+		return PTR_ERR(child);
 	*new = child;
 	return 0;
 }
@@ -1263,7 +1264,7 @@ static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 			if (a.have_fh) {
 				child = hsi_nfs_fhget(sb, &a.fh, &a.fattr);
 				if (IS_ERR(child)) {
-					err = -PTR_ERR(child);
+					err = PTR_ERR(child);
 					goto fail;
 				}
 				note_name(child, parent, c->name);
@@ -1380,7 +1381,7 @@ int hsi_nfs4_fill_super(struct hsfs_super *sb, struct nfs_context *nfs,
 
 	root = hsi_nfs_fhget(sb, &fh, &a.fattr);
 	if (IS_ERR(root))
-		return -PTR_ERR(root);
+		return PTR_ERR(root);
 	sb->root = root;
 	return 0;
 }
