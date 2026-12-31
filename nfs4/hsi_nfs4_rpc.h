@@ -170,12 +170,25 @@ int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
  * generation is dead. */
 uint32_t h4_client_gen(void);
 
-/* PUTFH, WRITE(FILE_SYNC), GETATTR.  @sid NULL: the anonymous stateid.  Writes
- * at most @len bytes; *@written is what the server took. */
+/* How a WRITE is to be (or was) stored. */
+#define H4_UNSTABLE  0
+#define H4_FILE_SYNC 1
+#define H4_VERF_SIZE 8
+
+/*
+ * PUTFH, WRITE, GETATTR.  @sid NULL: the anonymous stateid.  Writes at most
+ * @len bytes; *@written is what the server took.  *@committed says how it was
+ * stored (H4_UNSTABLE: the server may still lose it, until a COMMIT returns
+ * the same write verifier @verf as this WRITE).
+ */
 int h4_write(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	     const struct h4_stateid *sid, uint64_t offset, const void *data,
-	     uint32_t len, const uint32_t bm[2], uint32_t *written,
-	     struct h4_attr *post);
+	     uint32_t len, int stable, const uint32_t bm[2], uint32_t *written,
+	     int *committed, uint8_t verf[H4_VERF_SIZE], struct h4_attr *post);
+
+/* PUTFH, COMMIT of the whole file: the write verifier of the server. */
+int h4_commit(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	      uint8_t verf[H4_VERF_SIZE]);
 
 /* Stop the lease renewal thread (unmount). */
 void h4_state_shutdown(void);

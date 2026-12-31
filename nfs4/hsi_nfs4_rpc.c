@@ -1154,6 +1154,8 @@ int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 struct write_priv {
 	struct multi_res m;
 	uint32_t count;
+	int committed;
+	uint8_t verf[H4_VERF_SIZE];
 };
 
 static int h_write(COMPOUND4res *res, void *priv)
@@ -1161,19 +1163,23 @@ static int h_write(COMPOUND4res *res, void *priv)
 	struct write_priv *p = priv;
 	nfs_resop4 *ro = res_find(res, OP_WRITE);
 	int err = h_multi(res, &p->m);
+	const WRITE4resok *ok;
 
 	if (err)
 		return err;
 	if (!ro)
 		return EIO;
-	p->count = ro->nfs_resop4_u.opwrite.WRITE4res_u.resok4.count;
+	ok = &ro->nfs_resop4_u.opwrite.WRITE4res_u.resok4;
+	p->count = ok->count;
+	p->committed = ok->committed;
+	memcpy(p->verf, ok->writeverf, sizeof(p->verf));
 	return 0;
 }
 
 int h4_write(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	     const struct h4_stateid *sid, uint64_t offset, const void *data,
-	     uint32_t len, const uint32_t bm[2], uint32_t *written,
-	     struct h4_attr *post)
+	     uint32_t len, int stable, const uint32_t bm[2], uint32_t *written,
+	     int *committed, uint8_t verf[H4_VERF_SIZE], struct h4_attr *post)
 {
 	nfs_argop4 op[3];
 	WRITE4args *a;
@@ -1188,7 +1194,7 @@ int h4_write(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	a = &op[1].nfs_argop4_u.opwrite;
 	set_stateid(&a->stateid, sid);
 	a->offset = offset;
-	a->stable = FILE_SYNC4;
+	a->stable = stable == H4_UNSTABLE ? UNSTABLE4 : FILE_SYNC4;
 	a->data.data_len = len;
 	a->data.data_val = (char *)data;
 	op_getattr(&op[2], bm);
@@ -1201,5 +1207,47 @@ int h4_write(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 		return err;
 	}
 	*written = p.count;
+	*committed = p.committed == FILE_SYNC4 ? H4_FILE_SYNC :
+		     p.committed == DATA_SYNC4 ? H4_FILE_SYNC : H4_UNSTABLE;
+	if (verf)
+		memcpy(verf, p.verf, H4_VERF_SIZE);
+	return 0;
+}
+
+/* ---- COMMIT --------------------------------------------------------------- */
+
+struct commit_priv {
+	uint8_t verf[H4_VERF_SIZE];
+};
+
+static int h_commit(COMPOUND4res *res, void *priv)
+{
+	struct commit_priv *p = priv;
+	nfs_resop4 *ro = res_find(res, OP_COMMIT);
+
+	if (!ro)
+		return EIO;
+	memcpy(p->verf, ro->nfs_resop4_u.opcommit.COMMIT4res_u.resok4.writeverf,
+	       sizeof(p->verf));
+	return 0;
+}
+
+int h4_commit(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	      uint8_t verf[H4_VERF_SIZE])
+{
+	nfs_argop4 op[2];
+	struct commit_priv p;
+	int err;
+
+	memset(op, 0, sizeof(op));
+	memset(&p, 0, sizeof(p));
+	op_putfh(&op[0], fh, fhlen);
+	op[1].argop = OP_COMMIT;
+	op[1].nfs_argop4_u.opcommit.offset = 0;
+	op[1].nfs_argop4_u.opcommit.count = 0;	/* 0: to the end of the file */
+	err = compound(nfs, op, 2, h_commit, &p);
+	if (err)
+		return err;
+	memcpy(verf, p.verf, H4_VERF_SIZE);
 	return 0;
 }

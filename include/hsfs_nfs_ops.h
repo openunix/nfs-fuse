@@ -60,6 +60,8 @@ struct hsfs_nfs_ops {
 			   uint64_t *fh);
 	/* fsync(2): 0 when the data is already stable, else NULL (ENOSYS) */
 	int (*fsync)(struct hsfs_inode *inode, uint64_t fh, int datasync);
+	/* close(2): make the data of this file stable; NULL: nothing to do */
+	int (*flush)(struct hsfs_inode *inode, uint64_t fh);
 
 	/* namespace changes */
 	int (*create)(struct hsfs_inode *parent, struct hsfs_inode **new,

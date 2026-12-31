@@ -374,7 +374,7 @@ Metadata first because it needs no open state, which de-risks the rest.
 |---|---|---|
 | W1 (**done**) | `mkdir`, `rmdir`, `unlink`, `symlink`, `link`, `rename`, `mknod`, `setattr` (anonymous stateid for truncate); `EROFS`/`ENOSYS` cleanup; `.` and `..` in listings | `t0014`: create/remove/rename trees, attributes, errors (the row said `t0013`; that test already exists) |
 | W2 (**done**) | client ID, lease renewal, open-owner seqid, `OPEN`/`OPEN_CONFIRM`/`CLOSE`, `create`, `open`, `release`, `write` with `FILE_SYNC`, `flush`/`fsync`; name tracking with `GETFH` verification | `t0015`: write/read back, append, truncate, O_EXCL, rename/unlink while open (the row said `t0014`) |
-| W3 | `UNSTABLE` + `COMMIT` + verifier resend | `t0015` + fault injection |
+| W3 (**done**) | `UNSTABLE` + `COMMIT` + verifier resend | `t0020`: server counters and a verifier fault hook |
 | W4 | restart recovery | `nfsd` restart test |
 | later | locks, delegations, 4.1 | |
 
@@ -509,3 +509,36 @@ to do and returns 0 (NFSv3 still has no `fsync`: `ENOSYS`).
 **Limits.** All COMPOUNDs still go through one lock; no restart recovery (W4);
 no `OPEN_DOWNGRADE` (a file stays open read-write once opened that way); the
 NFSv3 `COMMIT`/`flush` problems are untouched.
+
+## 12. W3 as built
+
+`WRITE` is `UNSTABLE4` (except for direct I/O and for a file without open
+state, which stay `FILE_SYNC4`). What the server has not committed yet is
+kept in the file's open-state record (`struct h4_ostate`, shared by all opens of
+the file), under its own lock:
+
+* a list of extents (offset, length, data), and the write verifier the
+  `WRITE`s returned;
+* when a `WRITE` returns another verifier than the one in the list, the server
+  restarted since: the earlier extents are sent again, `FILE_SYNC4`, with the
+  anonymous stateid (the open state may be gone too), and the list starts over;
+* when `COMMIT` (whole file, offset 0 count 0) returns the same verifier as the
+  list, the list is dropped; if not, the extents are sent again as above.
+
+**When it commits.** `fsync(2)` (`.fsync`), `close(2)` (a new FUSE `.flush`,
+whose error reaches the closing process), before every size change (`SETATTR`
+with size, and `O_TRUNC` in `open`, so that a resend cannot bring back
+truncated data), at the last release (best effort, before `CLOSE`), and when
+4 MB are waiting (bounds the memory used).
+
+**What it costs and gives.** A file written and closed needs one `COMMIT`
+instead of waiting for the disk after every `WRITE`; the data is kept in memory
+until then (at most 4 MB per file).
+
+**Test hook.** `NFS_FUSE_TEST_FLIP_VERIFIER=n` makes the first `n` `COMMIT`s
+return a different verifier (as after a restart). `t0020` uses it, and the
+counters in `/proc/net/rpc/nfsd` (`proc4ops`: operation 5 is `COMMIT`, 38 is
+`WRITE`) to see how many calls the server got.
+
+**Limits.** A real server restart still breaks the open files (W4); NFSv3 is
+untouched. `.flush` is only implemented for NFSv4.
