@@ -1,0 +1,14 @@
+nfs-fuse NEWS -- release notes, newest first.
+
+Unreleased
+  * NFSv4.0 client: read-write, with open state, locking-free create/write,
+    hard links, symlinks, special files, setattr, xattr (ACL only), lease
+    renewal. FILE_SYNC writes; UNSTABLE writes and COMMIT are not done yet.
+  * Tested with the C and Rust pjdfstest (make check, with the submodules in
+    contrib/ checked out).
+  * "mount -t nfs-fuse" works: "make install" links sbin/mount.nfs-fuse.
+  * Man pages nfs-fuse(5) and mount.nfs-fuse(8) rewritten.
+  * docs/design.md describes the whole program.
+
+0.3.3
+  * NFSv3 client on libfuse3, the last release before the NFSv4 work.

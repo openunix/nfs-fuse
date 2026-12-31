@@ -1,0 +1,5 @@
+The history of nfs-fuse is the git log:
+
+    git log --stat
+
+Release notes are in NEWS.

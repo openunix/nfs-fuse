@@ -1,5 +1,10 @@
 Authors of nfs-fuse
-Feng Shuo
+Feng Shuo <steve.shuo.feng@gmail.com>
+
+The NFSv4 client was written with the help of Claude (Anthropic).
+
+The NFSv4 transport is libnfs by Ronnie Sahlberg and others; part of the
+mount option handling comes from nfs-utils. See docs/licensing.md.
 
 
 
