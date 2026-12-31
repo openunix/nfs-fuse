@@ -5,6 +5,7 @@ noinst_HEADERS = \
     hsfs.h  \
     hsfs_nfs_ops.h  \
     hsi_nfs3.h  \
+    hsi_nfs4.h  \
     hsx_fuse.h  \
     log.h  \
     mount_constants.h  \

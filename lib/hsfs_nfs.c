@@ -34,6 +34,7 @@
 #include "hsfs_nfs.h"
 #include "libnfsi.h"
 #include "hsi_nfs3.h"
+#include "hsi_nfs4.h"
 
 /* TODO: Should some part of codes be in hsfs_main.c? This should equal
  to nfs4_get_sb()/nfs_get_sb() in Linux 2.6 */
@@ -44,7 +45,6 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	struct nfs_fattr fattr;
 	struct nfs_fhi *root_fh;
 	struct nfs_fh nfh;
-	struct hsfs_inode *root;
 	int err = EX_SYSERR;
 
 	/* Temporary short cut for NFSv3 */
@@ -77,32 +77,22 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
 		hsfs_log_fattr(&fattr);
 
-	err = hsfs_init_icache(sb);
-	if (err) {
-		err = EX_SYSERR;
-		goto out1;
-	}
 	root_fh = nfs_get_rootfhi(nfs);
 
 	nfs_copy_fhi(&nfh, root_fh->len, root_fh->val);
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
 		hsfs_log_nfsfh(&nfh);
 
-
-	root = hsi_nfs_fhget(sb, &nfh, &fattr);
-	if (IS_ERR(root)) {
-		int ret = PTR_ERR(root);
-		nfs_error(_("%s: Failed to initialize: %d"), progname, ret);
+	err = hsi_nfs4_fill_super(sb, nfs, &nfh, nfs_get_readmax(nfs),
+				  nfs_get_writemax(nfs));
+	if (err) {
+		nfs_error(_("%s: Failed to initialize: %d"), progname, err);
 		err = EX_SYSERR;
 		goto out1;
 	}
 
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
 		hsfs_log_super(sb);
-
-	sb->root = root;
-	sb->private = nfs;
-
 
 	return 0;
 out2:
@@ -118,6 +108,10 @@ int hsfs_do_unmount(struct hsfs_cmdline_opts *hsfs_opts,
 {
 	if (hsfs_opts->nfsvers != 4)
 		return nfs3_do_unmount(hsfs_opts, sb);
-	/* No unmount for NFS V4 so far */
+	/* NFSv4 has no mount protocol to undo; just drop the connection. */
+	if (sb->private) {
+		nfs_destroy_context(sb->private);
+		sb->private = NULL;
+	}
 	return 0;
 }

@@ -111,6 +111,7 @@ AC_CONFIG_FILES([Makefile
 		 include/Makefile
                  fuse/Makefile
                  nfs3/Makefile
+                 nfs4/Makefile
                  man/Makefile
 		 lib/Makefile
 		 nfs_common/Makefile
