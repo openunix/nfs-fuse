@@ -52,24 +52,25 @@ Done:
   with the same function names, and the dead code was dropped. As a side
   effect `IS_ERR()` now really detects error pointers (it never did).
 
-Still open:
+Kept as they are:
 
 1. `nfs3/fstab.c`, `nfs3/nfs_mntent.c` and a few headers (`fstab.h`,
    `nfs_mntent.h`, `nfs_paths.h`, `mount_constants.h`, `nls.h`) come from
-   nfs-utils, util-linux and glibc but lost their headers. They carry no SPDX
-   tag until the originals are checked and their notices put back (they are
-   GPL-2.0-or-later or LGPL-2.1-or-later upstream, which is compatible with
-   GPLv3, but the exact notice should come from the original).
-2. `nfs4/libnfs-raw-nfs4.h` (from the RFC text) has no SPDX tag.
+   nfs-utils (with util-linux and glibc code) and are kept unchanged from
+   upstream, so they carry no header. `REUSE.toml` records them as
+   GPL-2.0-or-later, the licence of nfs-utils, which is compatible with the
+   GPLv3 of the whole.
+2. `nfs4/libnfs-raw-nfs4.h` (rpcgen output of the RFC 3530 definitions, as
+   shipped with libnfs) keeps its Internet Society notice; `REUSE.toml` records
+   it as LGPL-2.1-or-later like the rest of libnfs.
 
 ## Machine-readable licensing
 
 The licence texts are in `LICENSES/` (GPL-3.0-or-later, GPL-2.0-or-later,
 LGPL-2.1-or-later, BSD-2-Clause), one per SPDX identifier used in the tree, and
 `REUSE.toml` adds the project's copyright to the files that carry none, as the
-REUSE specification (https://reuse.software) asks. The eight files listed in #21
-have no licence yet, so `reuse lint` will report them until their notices are
-restored.
+REUSE specification (https://reuse.software) asks. The eight files kept unchanged from upstream (see above) are covered there
+too, so the files themselves stay as upstream has them.
 
 ## Contributions
 
