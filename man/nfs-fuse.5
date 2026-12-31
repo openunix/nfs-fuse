@@ -1,69 +1,223 @@
-.\ "@(#)hsfs.5"
-.TH HSFS 5 "29 Sep 2012"
+.TH NFS-FUSE 5 "December 2026" "nfs-fuse 0.3.3" "File Formats"
 .SH NAME
-hsfs \- fstab format and options for the
-.B hsfs
-file systems
+nfs-fuse \- mount options and fstab format for file systems mounted with nfs-fuse
 .SH SYNOPSIS
 .I /etc/fstab
 .SH DESCRIPTION
-HSFS was developed based on fuse and 
-.B nfs.
-.P 
-The 
+.BR mount.nfs-fuse (8)
+mounts an NFS export in user space through FUSE. This page describes how such a
+mount is written in
+.IR /etc/fstab ,
+which options it accepts, and how it behaves.
+.PP
+A line in
+.I /etc/fstab
+has the form
+.PP
+.RS
+.nf
+server:/path   /mountpoint   nfs-fuse   option,option,...   0  0
+.fi
+.RE
+.PP
+The server name and the exported path are separated by a colon. The options are
+separated by commas. The remaining fields are separated by blanks or tabs.
+The server can be a host name, a fully qualified domain name, an IPv4 address or
+a bracketed IPv6 address.
+.PP
+The file system type is
+.BR nfs-fuse .
 .BR mount (8)
-command attaches a file system to the system's 
-name space hierarchy at a given mount point.
-.I /etc/fstab
-file describes how 
-.BR mount (8)
-should assemble a system's file name hierarchy
-from various independent file systems.
-Each line in the 
-.I /etc/fstab
-file describes a single file system,its mount point,
-and a set of default mount options for that mount point.
-.P 
-For Hsfs file system mounts, a line in the
-.I /etc/fstab
-file specifies the server name,
-the path name of the exported server directory to mount,
-the local directory that is the mount point,
-the type of file system that is being mounted,
-and a list of mount options that control
-the way the filesystem is mounted and 
-how the HSFS client behaves when accessing
-files on this mount point.
-.P
-.SP
-.NF
-.TA 2.5i +0.75i +0.75i +1.0i
-	server:path	/mountpoint	fstype option,option, ...
-.FI
-.P
-The server's hostname and export pathname
-are separated by colon, while
-the mount options are separated by commas. The remaining fileds
-are separated by blanks or tabs.
-.P
-The server's hostname can be an unqualifiled hostname,
-a fully qualified domain name,
-or a dotted quad IPv4 address.
-.P
-The
-.I fstype
-field contains "hsfs".  Use of the "hsfs" fstype in
-.I /etc/fstab
-is deprecated.
+runs the helper
+.BR mount.nfs-fuse (8)
+for it, so the
+.B nfs-fuse
+program must be installed or linked under that name (see
+.BR mount.nfs-fuse (8)).
 .SH "MOUNT OPTIONS"
-Refer to
+.SS "NFS options"
+.TP
+.BR nfsvers=\fIn\fR ", " vers=\fIn\fR
+The NFS version: 3 or 4. 4 means NFSv4.0. There is no automatic negotiation;
+if the option is missing, NFSv3 is used.
+.TP
+.BI debug= hex
+Debug output; see
+.BR mount.nfs-fuse (8).
+.SS "Generic mount flags"
+These are handled by libfuse and the kernel:
+.TP
+.BR ro ", " rw
+Read-only or read-write (the default). With
+.B ro
+the kernel refuses every change.
+.TP
+.BR noexec ", " exec
+Do not allow or allow the execution of files.
+.TP
+.BR nosuid ", " suid
+Ignore or honour set-user-ID and set-group-ID bits.
+.TP
+.BR nodev ", " dev
+Do not interpret or interpret device special files.
+.TP
+.BR sync ", " async
+Synchronous or asynchronous I/O to the mount.
+.TP
+.B dirsync
+Directory changes are synchronous.
+.TP
+.BR noatime ", " atime
+Do not update or update access times.
+.PP
+The options that only
 .BR mount (8)
-for a description of generic mount options
-available for all file systems. If you do not need to
-specify any mount options, use the generic option
-.B defaults
-in
-.IR /etc/fstab .
+itself needs (\fBdefaults\fR, \fBauto\fR, \fBnoauto\fR, \fBuser\fR, \fBusers\fR,
+\fB_netdev\fR, \fBcomment\fR, ...) are not accepted by
+.B nfs-fuse
+when it is run directly; see
+.BR BUGS .
+.SS "FUSE options"
+Options of libfuse are passed on to it. The ones that matter here:
+.TP
+.B allow_other
+Let users other than the one who mounted use the file system. Without it only
+the mounting user can enter the mount. A user other than root can use it only if
+.B user_allow_other
+is set in
+.IR /etc/fuse.conf .
+.TP
+.B allow_root
+Let root also use the file system.
+.TP
+.B default_permissions
+Let the kernel check access permissions from the file's mode, owner and group,
+instead of leaving all decisions to the server. Use it together with
+.BR allow_other ;
+see
+.BR SECURITY .
+.TP
+.B auto_unmount
+Unmount when the nfs-fuse process ends.
+.TP
+.BI max_idle_threads= n
+How many idle worker threads to keep (default 10).
+.TP
+.B clone_fd
+Use a separate FUSE device descriptor for each thread.
+.PP
+Options that neither nfs-fuse nor libfuse's mount interface knows make the
+mount fail with
+.IR "unknown option(s)" .
+.SH "NFS VERSIONS"
+.SS NFSv3
+Uses the MOUNT protocol and portmap at mount time and the NFS and NFS_ACL
+programs afterwards, over ONC RPC (libtirpc).
+POSIX ACLs are available through the
+.B system.posix_acl_access
+and
+.B system.posix_acl_default
+extended attributes. Other extended attributes are refused with
+.BR ENOTSUP .
+.SS NFSv4.0
+Speaks COMPOUND over a single TCP connection (the transport is libnfs;
+the installed libnfs must be version 5.0.3). The client sets up its own client
+ID and renews its lease while files are open. Opening a file uses an OPEN with
+the name the file was last seen under, checked against the file handle; if that
+is not possible (the name changed) the file is still usable through the
+anonymous stateid.
+Writes are sent to the server with
+.B FILE_SYNC
+stability, so they are on stable storage when the call returns and
+.BR fsync (2)
+has nothing more to do.
+.PP
+If the server loses the client's state (a restart, or the lease expired), files
+that were open before that fail with
+.B EIO
+until they are closed and opened again. Recovery is not implemented.
+Right after a server restart, opens may fail with
+.B EAGAIN
+until the server's grace period ends.
+POSIX ACLs are not supported with NFSv4.
+.SH CACHING
+The kernel caches file data (page cache). Attributes and directory entries are
+cached by the kernel for a short time: with NFSv4 a looked-up name is cached for
+3 seconds and attributes for 30 seconds. After each change the client
+refreshes its idea of the object from the attributes the server returns with
+the reply. There is no
+close-to-open revalidation and no delegation: a change made by another client
+becomes visible when those timeouts expire.
+.SH SECURITY
+Every request is sent to the server with
+.B AUTH_SYS
+and the user ID and group ID of the
+.B nfs-fuse
+process (root, if root mounted it). Kerberos is not supported.
+Because the server sees one user, the server cannot tell who is asking.
+.PP
+To let several users share a mount safely, mount it with
+.B allow_other,default_permissions
+as root, so that the kernel checks every user's access against the mode, owner
+and group of the file. The owner and group of what a user creates (files,
+directories, symbolic links, device nodes) are set to that user and group, so
+this works with exports that do not squash root
+.RB ( no_root_squash ).
+.PP
+Without
+.B default_permissions
+the access of other users is not checked at all by the client, and the server
+checks the one credential.
+.PP
+NFSv4 owners and groups are sent as numeric IDs; this works with servers that
+accept them (Linux
+.B nfsd
+with ID mapping off, which is the default for
+.BR AUTH_SYS ).
+.SH LIMITATIONS
+File locking (NLM, NFSv4 locks), delegations, NFSv4.1 and later, and
+Kerberos are not supported. NFSv3 has no
+.BR fsync (2)
+support, and an explicit time given to
+.BR touch \ \-d
+is not applied correctly on NFSv3.
+Only one mount per process is supported.
+.SH BUGS
+The option handling has not caught up with the code that was written for it:
+.IP \(bu 3
+The NFS tuning options of
+.BR nfs (5)
+.RB ( rsize ,
+.BR wsize ,
+.BR timeo ,
+.BR retrans ,
+.BR acregmin ,
+.BR actimeo ,
+.BR soft ,
+.BR tcp ,
+and so on) are rejected as unknown options. The transfer sizes are negotiated
+with the server and the cache times are fixed.
+.IP \(bu 3
+The options
+.BR defaults ,
+.BR auto ,
+.BR noauto ,
+.BR user ,
+.BR users ,
+.BR nouser ,
+.BR owner ,
+.BR _netdev ,
+.BR comment ,
+.B diratime
+and the command line option
+.B \-n
+are rejected too. Take them out of the option string if
+.BR mount (8)
+passes them on.
 .SH "SEE ALSO"
-.BR mount (8)
-.BR munt.hsfs (5)
+.BR mount.nfs-fuse (8),
+.BR mount (8),
+.BR fstab (5),
+.BR nfs (5),
+.BR fuse (8),
+.BR fusermount3 (1)
