@@ -33,6 +33,7 @@
 
 #include "hsfs_nfs.h"
 #include "libnfsi.h"
+#include "hsi_nfs3.h"
 
 /* TODO: Should some part of codes be in hsfs_main.c? This should equal
  to nfs4_get_sb()/nfs_get_sb() in Linux 2.6 */
@@ -91,12 +92,13 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	root = hsi_nfs_fhget(sb, &nfh, &fattr);
 	if (IS_ERR(root)) {
 		int ret = PTR_ERR(root);
-		nfs_error(_("%s: Failed to initialize: %d"), progname, err);
+		nfs_error(_("%s: Failed to initialize: %d"), progname, ret);
+		err = EX_SYSERR;
 		goto out1;
 	}
 
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
-		hsfs_log_super(&root_fh);
+		hsfs_log_super(sb);
 
 	sb->root = root;
 	sb->private = nfs;

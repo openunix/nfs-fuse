@@ -289,6 +289,41 @@ static int hsi_del_mtab(const char *node)
 	return 0;
 }
 
+/*
+ * libfuse3 no longer exports fuse_lowlevel_is_lib_option(), so keep our own
+ * list of the options handled by libfuse itself (fuse_lowlevel.c/fuse.c).
+ */
+static int hsi_is_fuse_lib_option(const char *opt)
+{
+	static const char *const lib_opts[] = {
+		/* low level */
+		"allow_other", "allow_root", "auto_unmount", "max_write",
+		"max_readahead", "max_background", "congestion_threshold",
+		"async_read", "sync_read", "atomic_o_trunc", "no_remote_lock",
+		"no_remote_flock", "no_remote_posix_lock", "splice_write",
+		"splice_move", "splice_read", "default_permissions",
+		"io_uring_q_depth", "clone_fd", "max_idle_threads",
+		/* high level */
+		"debug", "hard_remove", "use_ino", "readdir_ino", "direct_io",
+		"kernel_cache", "auto_cache", "noauto_cache", "umask",
+		"uid", "gid", "entry_timeout", "attr_timeout",
+		"ac_attr_timeout", "negative_timeout", "noforget", "remember",
+		"nopath", "intr", "intr_signal", "modules", "writeback_cache",
+		"no_rofd_flush", "parallel_direct_writes", "cache",
+		NULL
+	};
+	size_t n;
+	int i;
+
+	for (i = 0; lib_opts[i]; i++) {
+		n = strlen(lib_opts[i]);
+		if (!strncmp(opt, lib_opts[i], n) &&
+		    (opt[n] == '\0' || opt[n] == '='))
+			return 1;
+	}
+	return 0;
+}
+
 static void hsi_parse_opt(const char *opt, int *flags, struct fuse_args *args,
 					char *extra_opts, size_t len)
 {
@@ -306,10 +341,12 @@ static void hsi_parse_opt(const char *opt, int *flags, struct fuse_args *args,
 				WARNING("Not supported opt: %s.", opt);
 			}
 			return;
-		} else if (fuse_lowlevel_is_lib_option(opt)) {
-			hsi_fuse_add_opt(args, opt);
-			return;
 		}
+	}
+
+	if (hsi_is_fuse_lib_option(opt)) {
+		hsi_fuse_add_opt(args, opt);
+		return;
 	}
 
 	len -= strlen(extra_opts);
