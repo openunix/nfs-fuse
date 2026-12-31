@@ -53,6 +53,11 @@ T="timeout 30"
 
 mountpoint -q "$MNT"; ok $? "mounted over NFSv4"
 [ "$(cd "$EXPORT" && find . | sort)" = "$(cd "$MNT" && $T find . | sort)" ]; ok $? "find lists the same tree as the export"
+if [ $failed = 1 ]; then
+	echo "# DEBUG export vs mount listing:"; diff <(cd "$EXPORT" && find . | sort) <(cd "$MNT" && $T find . 2>&1 | sort) | head -20 | sed 's/^/# /'
+	echo "# DEBUG ls -fa mount root:"; $T ls -fa "$MNT" 2>&1 | head -20 | sed 's/^/# /'
+	echo "# DEBUG uname: $(uname -r)  fuse: $(fusermount3 -V 2>&1)  ls: $(ls --version 2>&1 | head -1)"
+fi
 [ "$($T ls "$MNT/dir" | wc -l)" = 201 ];                     ok $? "directory with 201 entries is listed completely"
 [ "$(cd "$EXPORT" && sha256sum big.bin hello.txt dir/sub/n.txt)" = \
   "$(cd "$MNT" && $T sha256sum big.bin hello.txt dir/sub/n.txt)" ]; ok $? "file contents match (2 MB file)"
