@@ -35,7 +35,7 @@ if test x"${1}" = x"clean"; then
     exit
 fi
 
-aclocal -I aclocal
+aclocal -I m4
 libtoolize --force --copy
 autoheader
 automake --add-missing --copy --gnu # -Wall

@@ -1,10 +1,12 @@
 #                                               -*- Autoconf -*-
 # Process this file with autoconf to produce a configure script.
 
-AC_PREREQ([2.60])
+AC_PREREQ([2.69])
 AC_INIT([nfs-fuse], [0.3.3], [steve.shuo.feng@gmail.com])
 AC_CONFIG_SRCDIR([fuse/hsfs_main.c])
 AC_CONFIG_HEADERS([include/config.h])
+AC_CONFIG_AUX_DIR([.])
+AC_CONFIG_MACRO_DIR([m4])
 
 AM_INIT_AUTOMAKE([subdir-objects])
 
@@ -14,27 +16,24 @@ m4_ifdef([AM_SILENT_RULES], [AM_SILENT_RULES([yes])])
 TIRPC_HEADERS="-I /usr/include/tirpc"
 AC_SUBST([TIRPC_HEADERS])
 AC_ARG_WITH([tirpc-headers],
-	[AC_HELP_STRING([--with-tirpc-headers=<path>], [Alternative path to tirpc headers])],
-	[TIRPC_HEADERS="-I $withval"
-	case $BWLABELDIR in
-     	     /*) ;;
-     	     *) BWLABELDIR="`pwd`/$BWLABELDIR" ;;
-	esac])
+	[AS_HELP_STRING([--with-tirpc-headers=<path>], [Alternative path to tirpc headers])],
+	[TIRPC_HEADERS="-I $withval"])
 
 # Checks for programs.
+AC_USE_SYSTEM_EXTENSIONS
 AC_PROG_CC
 AC_PROG_INSTALL
 AM_PROG_CC_C_O
+# needed by automake >= 1.12 for static libraries (absent in very old automake)
+m4_ifdef([AM_PROG_AR], [AM_PROG_AR])
 
-AC_GNU_SOURCE
-
-AC_PROG_LIBTOOL
+LT_INIT
 
 # Checks for libraries.
-AC_CHECK_LIB([fuse3], [fuse_session_mount], [], AC_MSG_ERROR([You need libfuse3 to run.]))
-AC_CHECK_LIB([tirpc], [clnt_tp_create], [], AC_MSG_ERROR([You need libtirpc to run.]))
+AC_CHECK_LIB([fuse3], [fuse_session_mount], [], [AC_MSG_ERROR([You need libfuse3 to run.])])
+AC_CHECK_LIB([tirpc], [clnt_tp_create], [], [AC_MSG_ERROR([You need libtirpc to run.])])
 
-AC_CHECK_LIB([nfs], [rpc_nfs4_compound_async2], [], AC_MSG_ERROR([You need libnfs 5.0.x to run.]))
+AC_CHECK_LIB([nfs], [rpc_nfs4_compound_async2], [], [AC_MSG_ERROR([You need libnfs 5.0.x to run.])])
 
 FUSE_CFLAGS=`pkg-config fuse3 --cflags`
 AC_SUBST(FUSE_CFLAGS)
