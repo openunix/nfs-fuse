@@ -17,7 +17,7 @@ sources, it is not legal advice.
 | `nfs/libnfs-raw-nfs.h` | libnfs | BSD 2-clause |
 | `nfs4/libnfs-raw-nfs4.h` | libnfs, derived from RFC 3530 | the IETF Trust text of the RFC |
 | `nfs3/fstab.c`, `nfs3/nfs_mntent.c`, `include/fstab.h`, `include/nfs_mntent.h`, `include/nfs_paths.h`, `include/mount_constants.h`, `utils/mount/parse_dev.*` | nfs-utils (`README.nfs-utils`) | GPL-2.0-or-later |
-| `contrib/pjdfstest-c`, `contrib/pjdfstest-rust` | git submodules, test suites only | their own licences; never built into or shipped with nfs-fuse |
+| `contrib/pjdfstest-c`, `contrib/pjdfstest-rust`, `contrib/xfstests` | git submodules, test suites only | their own licences; never built into or shipped with nfs-fuse |
 
 Files that carry no notice at all (most headers and some of the 2012 sources)
 are part of the project and are covered by the licence of the project.

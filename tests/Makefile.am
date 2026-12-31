@@ -5,12 +5,13 @@ TESTS = t0010-cmdline-dry-run.sh t0011-fake-debug-mount.sh \
 	t0018-mount-helper.sh t0019-install.sh \
 	t0020-nfs4-unstable.sh \
 	t0021-nfs3-basic.sh \
-	t0022-nfs4-restart.sh
+	t0022-nfs4-restart.sh \
+	t0023-xfstests.sh
 
 # A test that hangs (a stuck mount, a dead server) must fail, with its log,
 # instead of blocking "make check" forever.
 TEST_EXTENSIONS = .sh
-# 900 s: t0016 and t0017 run whole test suites (several minutes).
+# 900 s: t0016, t0017 and t0023 run whole test suites (several minutes).
 SH_LOG_COMPILER = timeout 900 bash
 
 EXTRA_DIST = $(TESTS) pjdfstest-common.sh
