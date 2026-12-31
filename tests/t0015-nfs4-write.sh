@@ -224,5 +224,11 @@ diff -r "$WORK/tree" "$M/tree" >/dev/null 2>&1;                                o
 $T rm -rf "$M/tree" && [ ! -e "$E/tree" ];                                      ok $? "rm -rf of the tree"
 
 mountpoint -q "$M"; ok $? "still mounted at the end"
+
+# The daemon must go away when the file system is unmounted (a doubled FUSE reply
+# once left it deadlocked in libfuse, ignoring SIGTERM).
+fusermount3 -u "$M" 2>/dev/null
+for _ in $(seq 1 50); do pgrep -f "nfs-fuse .*$M" >/dev/null || break; sleep 0.2; done
+if pgrep -f "nfs-fuse .*$M" >/dev/null; then pkill -9 -f "nfs-fuse .*$M"; ok 1 "the daemon exits after unmount"; else ok 0 "the daemon exits after unmount"; fi
 echo "1..$n"
 exit $failed
