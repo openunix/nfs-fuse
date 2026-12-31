@@ -45,6 +45,15 @@ enum h4_lookup_kind {
 	H4_LOOKUP_PARENT,	/* ".." */
 };
 
+/* An encoded attribute list for CREATE and SETATTR: the bitmap and the XDR
+ * values, built by the caller (hsi_nfs4.c). */
+#define H4_SATTR_MAX	2048
+struct h4_sattr {
+	uint32_t mask[2];
+	uint32_t vlen;
+	uint8_t vals[H4_SATTR_MAX];
+};
+
 void h4_attr_free(struct h4_attr *a);
 void h4_dirlist_free(struct h4_dirent *list);
 
@@ -73,5 +82,38 @@ int h4_readdir(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	       uint64_t cookie, uint8_t verf[8], uint32_t dircount,
 	       uint32_t maxcount, const uint32_t bm[2],
 	       struct h4_dirent **list, int *eof);
+
+/*
+ * Namespace changes.  Each also asks for the attributes of the directories it
+ * changed (and of the new object), so the inode cache needs no extra call.
+ * Output arguments are only valid when 0 is returned.  @type is an
+ * nfs_ftype4 value (NF4DIR, NF4LNK, NF4BLK, NF4CHR, NF4SOCK, NF4FIFO).
+ */
+
+/* PUTFH dir, CREATE, GETFH, GETATTR(new), PUTFH dir, GETATTR(dir) */
+int h4_create(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
+	      uint32_t type, const char *name, const char *linktext,
+	      uint32_t dev1, uint32_t dev2, const struct h4_sattr *sa,
+	      const uint32_t bm[2], struct h4_attr *obj, struct h4_attr *dir);
+
+/* PUTFH dir, REMOVE, GETATTR(dir) */
+int h4_remove(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
+	      const char *name, const uint32_t bm[2], struct h4_attr *dir);
+
+/* PUTFH src, SAVEFH, PUTFH dst, RENAME, GETATTR(dst), RESTOREFH, GETATTR(src) */
+int h4_rename(struct nfs_context *nfs, const uint8_t *srcfh, uint32_t srcfhlen,
+	      const char *name, const uint8_t *dstfh, uint32_t dstfhlen,
+	      const char *newname, const uint32_t bm[2],
+	      struct h4_attr *srcdir, struct h4_attr *dstdir);
+
+/* PUTFH file, SAVEFH, PUTFH dir, LINK, GETATTR(dir), PUTFH file, GETATTR(file) */
+int h4_link(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	    const uint8_t *dirfh, uint32_t dirfhlen, const char *name,
+	    const uint32_t bm[2], struct h4_attr *file, struct h4_attr *dir);
+
+/* PUTFH, SETATTR(anonymous stateid), GETATTR */
+int h4_setattr(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	       const struct h4_sattr *sa, const uint32_t bm[2],
+	       struct h4_attr *out);
 
 #endif /* _HSI_NFS4_RPC_H_ */
