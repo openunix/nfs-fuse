@@ -743,15 +743,19 @@ static unsigned int clamp_u(unsigned int v, unsigned int lo, unsigned int hi)
 /*
  * An NFSv4 server never lists "." and "..", but POSIX readdir (and ls -a)
  * expects them, and the NFSv3 server provides them.  They are added at the
- * start of a listing with cookies of their own, far above any value a server
- * hands out, so that a listing resumed after one of them continues correctly:
- *   cookie 0      "." ".." then the server's entries from its cookie 0
- *   COOKIE_DOT    ".." then the server's entries from its cookie 0
- *   COOKIE_DOTDOT the server's entries from its cookie 0
+ * start of a listing, and every offset we give the kernel increases along the
+ * listing (newer kernels do not like offsets that go backwards):
+ *   "." is offset 1, ".." is offset 2, a server cookie c is offset c + 2.
+ * A listing resumed at offset
+ *   0   starts from the beginning: "." ".." then the server's entries
+ *   1   continues with ".." then the server's entries
+ *   2   continues with the server's entries from its cookie 0
+ *   n>2 continues after the server's cookie n - 2
  * Both stand for the directory itself: the kernel ignores their attributes.
  */
-#define COOKIE_DOT	0x7ffffffffffffffeULL
-#define COOKIE_DOTDOT	0x7fffffffffffffffULL
+#define COOKIE_DOT	1ULL
+#define COOKIE_DOTDOT	2ULL
+#define COOKIE_SHIFT	2ULL
 
 static struct hsfs_readdir_ctx *dot_entry(struct hsfs_inode *dir,
 					  const char *name, uint64_t cookie,
@@ -809,8 +813,10 @@ static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 		}
 		APPEND(c);
 	}
-	if (cookie == COOKIE_DOT || cookie == COOKIE_DOTDOT)
+	if (cookie <= COOKIE_DOTDOT)
 		cookie = 0;		/* the server's listing starts here */
+	else
+		cookie -= COOKIE_SHIFT;
 
 	err = h4_readdir(NFS4_NFS(sb), FHARGS(parent), cookie,
 			 (uint8_t *)&nfsi->cookieverf,
@@ -840,7 +846,7 @@ static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 
 		c->name = de->name;
 		de->name = NULL;	/* now owned by the context */
-		c->off = de->cookie;
+		c->off = de->cookie + COOKIE_SHIFT;
 		c->stbuf.st_ino = a.fattr.fileid;
 		c->stbuf.st_mode = a.fattr.mode & S_IFMT;
 

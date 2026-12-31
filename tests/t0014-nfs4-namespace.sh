@@ -52,8 +52,34 @@ for _ in $(seq 1 50); do mountpoint -q "$MNT" && break; sleep 0.2; done
 n=0; failed=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed=1; fi; }
 T="timeout 30"
-# fails with the given strerror text
-fails() { local want=$1 out; shift; out=$($T "$@" 2>&1 >/dev/null); [ $? != 0 ] && [[ $out == *"$want"* ]]; }
+command -v python3 >/dev/null || skip "needs python3 (checks errno values)"
+# Run one system call and print its errno name (or OK).  Checking errno values
+# instead of the text of coreutils' messages keeps the test independent of the
+# coreutils flavour (GNU or uutils) and of the locale.
+pyerr() { timeout 30 python3 - "$@" <<'PY'
+import os, sys, errno
+op, a = sys.argv[1], sys.argv[2:]
+calls = {
+    'mkdir':   lambda: os.mkdir(a[0]),
+    'rmdir':   lambda: os.rmdir(a[0]),
+    'unlink':  lambda: os.unlink(a[0]),
+    'symlink': lambda: os.symlink(a[0], a[1]),
+    'link':    lambda: os.link(a[0], a[1]),
+    'mkfifo':  lambda: os.mkfifo(a[0]),
+    'rename':  lambda: os.rename(a[0], a[1]),
+    'chmod':   lambda: os.chmod(a[0], 0o600),
+    'create':  lambda: os.close(os.open(a[0], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)),
+    'write':   lambda: os.write(os.open(a[0], os.O_WRONLY), b'x'),
+}
+try:
+    calls[op]()
+except OSError as e:
+    print(errno.errorcode.get(e.errno, e.errno))
+    sys.exit(0)
+print('OK')
+PY
+}
+expect() { local want=$1; shift; [ "$(pyerr "$@")" = "$want" ]; }
 # a stat line as seen from the mount and from the server must be equal
 same() { [ "$(stat -c "$1" "$MNT/$2")" = "$(stat -c "$1" "$EXPORT/$2")" ]; }
 
@@ -70,14 +96,14 @@ $T mkdir "$MNT/d1";                          ok $? "mkdir"
 [ -d "$EXPORT/d1" ] && same '%a %U %G' d1;   ok $? "mkdir: exists on the server with the same mode and owner"
 $T mkdir -m 700 "$MNT/d2" && [ "$(stat -c %a "$EXPORT/d2")" = 700 ]; ok $? "mkdir -m 700"
 $T mkdir -p "$MNT/p/q/r" && [ -d "$EXPORT/p/q/r" ];                  ok $? "mkdir -p (three levels)"
-fails "File exists" mkdir "$MNT/d1";         ok $? "mkdir of an existing name gives EEXIST"
-fails "No such file" mkdir "$MNT/none/x";    ok $? "mkdir below a missing directory gives ENOENT"
+expect EEXIST mkdir "$MNT/d1";            ok $? "mkdir of an existing name gives EEXIST"
+expect ENOENT mkdir "$MNT/none/x";        ok $? "mkdir below a missing directory gives ENOENT"
 n255=$(printf 'n%.0s' $(seq 1 256))
-fails "File name too long" mkdir "$MNT/$n255"; ok $? "mkdir with a 256 byte name gives ENAMETOOLONG"
+expect ENAMETOOLONG mkdir "$MNT/$n255";   ok $? "mkdir with a 256 byte name gives ENAMETOOLONG"
 $T rmdir "$MNT/d1" && [ ! -e "$EXPORT/d1" ]; ok $? "rmdir"
-fails "Directory not empty" rmdir "$MNT/srcdir"; ok $? "rmdir of a non-empty directory gives ENOTEMPTY"
-fails "Not a directory" rmdir "$MNT/seed";       ok $? "rmdir of a file gives ENOTDIR"
-fails "No such file" rmdir "$MNT/nonexistent";   ok $? "rmdir of a missing name gives ENOENT"
+expect ENOTEMPTY rmdir "$MNT/srcdir";   ok $? "rmdir of a non-empty directory gives ENOTEMPTY"
+expect ENOTDIR rmdir "$MNT/seed";         ok $? "rmdir of a file gives ENOTDIR"
+expect ENOENT rmdir "$MNT/nonexistent";   ok $? "rmdir of a missing name gives ENOENT"
 [ "$(stat -c %h "$MNT/p")" = "$(stat -c %h "$EXPORT/p")" ];          ok $? "directory link count follows mkdir"
 
 # ---- symlink / unlink ------------------------------------------------------------
@@ -85,12 +111,12 @@ $T ln -s seed "$MNT/sl" && [ "$(readlink "$EXPORT/sl")" = seed ] && [ "$(readlin
 ok $? "symlink: relative, visible on both sides, readable through"
 $T ln -s /no/such/abs/target "$MNT/sl_abs" && [ "$(readlink "$EXPORT/sl_abs")" = /no/such/abs/target ]; ok $? "symlink: absolute dangling target"
 long=$(printf 'x%.0s' $(seq 1 200)); $T ln -s "$long" "$MNT/sl_long" && [ "$(readlink "$MNT/sl_long")" = "$long" ]; ok $? "symlink: 200 byte target"
-fails "File exists" ln -s seed "$MNT/sl";        ok $? "symlink onto an existing name gives EEXIST"
+expect EEXIST symlink seed "$MNT/sl";     ok $? "symlink onto an existing name gives EEXIST"
 same '%F %s' sl;                                 ok $? "symlink size and type match the server"
 $T unlink "$MNT/sl" && [ ! -L "$EXPORT/sl" ];    ok $? "unlink of a symlink"
 $T rm "$MNT/sl_abs" "$MNT/sl_long";              ok $? "rm of two more symlinks"
-fails "Is a directory" unlink "$MNT/srcdir";     ok $? "unlink of a directory gives EISDIR"
-fails "No such file" unlink "$MNT/nonexistent";  ok $? "unlink of a missing name gives ENOENT"
+expect EISDIR unlink "$MNT/srcdir";       ok $? "unlink of a directory gives EISDIR"
+expect ENOENT unlink "$MNT/nonexistent";  ok $? "unlink of a missing name gives ENOENT"
 
 # ---- hard links ------------------------------------------------------------------
 $T ln "$MNT/seed" "$MNT/hl"
@@ -98,8 +124,8 @@ $T ln "$MNT/seed" "$MNT/hl"
 ok $? "link: both names, same inode, link count 2 on both sides"
 $T mkdir "$MNT/ld" && $T ln "$MNT/seed" "$MNT/ld/hl2" && [ "$(stat -c %h "$EXPORT/seed")" = 3 ]; ok $? "link into another directory"
 $T unlink "$MNT/hl" && [ "$(stat -c %h "$EXPORT/seed")" = 2 ] && [ "$(cat "$MNT/seed")" = seed ]; ok $? "unlink of one name keeps the file"
-fails "not allowed for directory" ln "$MNT/srcdir" "$MNT/dirlink"; ok $? "link to a directory gives EPERM"
-fails "File exists" ln "$MNT/seed" "$MNT/other";                  ok $? "link onto an existing name gives EEXIST"
+expect EPERM link "$MNT/srcdir" "$MNT/dirlink"; ok $? "link to a directory gives EPERM"
+expect EEXIST link "$MNT/seed" "$MNT/other";                ok $? "link onto an existing name gives EEXIST"
 $T unlink "$MNT/ld/hl2"; $T rmdir "$MNT/ld"
 
 # ---- special files ---------------------------------------------------------------
@@ -108,7 +134,7 @@ $T mknod "$MNT/cc" c 1 3 && [ "$(stat -c '%F %t:%T' "$EXPORT/cc")" = "character 
 [ "$(stat -c '%F %t:%T' "$MNT/cc")" = "character special file 1:3" ];          ok $? "mknod: device numbers visible on the mount"
 $T mknod "$MNT/bb" b 7 11 && [ "$(stat -c '%F %t:%T' "$MNT/bb")" = "block special file 7:b" ]; ok $? "mknod: block device 7:11"
 $T mknod -m 600 "$MNT/ff2" p && [ "$(stat -c %a "$EXPORT/ff2")" = 600 ];       ok $? "mknod: mode is honoured"
-fails "File exists" mkfifo "$MNT/ff";                                          ok $? "mknod onto an existing name gives EEXIST"
+expect EEXIST mkfifo "$MNT/ff";                                            ok $? "mknod onto an existing name gives EEXIST"
 $T rm "$MNT/ff" "$MNT/ff2" "$MNT/cc" "$MNT/bb" && [ -z "$(ls "$EXPORT" | grep -E '^(ff|ff2|cc|bb)$')" ]; ok $? "special files can be removed"
 
 # ---- rename ----------------------------------------------------------------------
@@ -118,18 +144,10 @@ $T mv "$MNT/to" "$MNT/to2" && [ -d "$EXPORT/to2" ] && [ "$(cat "$MNT/to2/moved")
 echo target > "$EXPORT/victim"; echo winner > "$EXPORT/winner"
 $T mv "$MNT/winner" "$MNT/victim" && [ "$(cat "$EXPORT/victim")" = winner ] && [ ! -e "$EXPORT/winner" ]; ok $? "rename over an existing file replaces it"
 # POSIX allows ENOTEMPTY or EEXIST here; the server's filesystem decides
-out=$($T mv -fT "$MNT/to2" "$MNT/srcdir" 2>&1); rc=$?
-[ $rc != 0 ] && [[ $out == *"Directory not empty"* || $out == *"File exists"* ]]; ok $? "rename a directory onto a non-empty one is refused"
+e=$(pyerr rename "$MNT/to2" "$MNT/srcdir"); [ "$e" = ENOTEMPTY ] || [ "$e" = EEXIST ]; ok $? "rename a directory onto a non-empty one is refused ($e)"
 [ -d "$EXPORT/to2" ] && [ -f "$EXPORT/srcdir/inner" ];       ok $? "and both directories are intact"
-# mv refuses this itself, so call rename(2) directly
-if command -v python3 >/dev/null; then
-	python3 -c 'import os,sys,errno
-try: os.rename(sys.argv[1], sys.argv[2])
-except OSError as e: sys.exit(0 if e.errno == errno.EINVAL else 2)
-sys.exit(1)' "$MNT/to2" "$MNT/to2/inside"
-	ok $? "rename(2) of a directory into itself gives EINVAL"
-fi
-fails "No such file" mv "$MNT/nonexistent" "$MNT/x";          ok $? "rename of a missing name gives ENOENT"
+expect EINVAL rename "$MNT/to2" "$MNT/to2/inside"; ok $? "rename of a directory into itself gives EINVAL"
+expect ENOENT rename "$MNT/nonexistent" "$MNT/x";   ok $? "rename of a missing name gives ENOENT"
 $T mv "$MNT/seed" "$MNT/seed" 2>/dev/null; [ -e "$EXPORT/seed" ]; ok $? "rename onto itself leaves the file"
 ino=$(stat -c %i "$MNT/to2/moved"); $T mv "$MNT/to2/moved" "$MNT/moved_again"
 [ "$(stat -c %i "$MNT/moved_again")" = "$ino" ];              ok $? "rename keeps the inode number"
@@ -158,7 +176,7 @@ before=$(date +%s); $T touch "$MNT/seed"; after=$(stat -c %Y "$EXPORT/seed")
 [ "$after" -ge "$((before - 2))" ] && [ "$after" -le "$(( $(date +%s) + 2 ))" ];    ok $? "touch (UTIME_NOW) sets the server's time"
 $T chmod 640 "$MNT/seed" && $T chown 1:2 "$MNT/seed" && $T touch -d '2002-01-01' "$MNT/seed" && [ "$(stat -c '%a %u:%g' "$EXPORT/seed")" = "640 1:2" ]; ok $? "several setattr calls in a row"
 same '%a %u %g %s %Y' seed;                                                    ok $? "mount and server agree on the attributes afterwards"
-fails "No such file" chmod 600 "$MNT/nonexistent";                             ok $? "chmod of a missing name gives ENOENT"
+expect ENOENT chmod "$MNT/nonexistent";                                   ok $? "chmod of a missing name gives ENOENT"
 
 # ---- the cache sees our own changes ----------------------------------------------
 $T mkdir "$MNT/cachetest" && [ "$($T ls "$MNT" | grep -c '^cachetest$')" = 1 ]; ok $? "a new directory is listed at once"
@@ -166,9 +184,9 @@ $T rmdir "$MNT/cachetest" && [ "$($T ls "$MNT" | grep -c '^cachetest$')" = 0 ]; 
 $T ln -s seed "$MNT/vis" && [ -L "$MNT/vis" ] && $T unlink "$MNT/vis" && [ ! -L "$MNT/vis" ]; ok $? "a symlink appears and disappears at once"
 
 # ---- what is still read-only until W2 --------------------------------------------
-fails "Read-only file system" touch "$MNT/newfile";           ok $? "creating a regular file fails with EROFS (needs OPEN, milestone W2)"
+expect EROFS create "$MNT/newfile";                      ok $? "creating a regular file fails with EROFS (needs OPEN, milestone W2)"
 [ ! -e "$EXPORT/newfile" ];                                   ok $? "and nothing was created on the server"
-fails "Read-only file system" sh -c "echo x > '$MNT/other'";  ok $? "writing to a file fails with EROFS (milestone W2)"
+expect EROFS write "$MNT/other";                         ok $? "writing to a file fails with EROFS (milestone W2)"
 [ "$(cat "$EXPORT/other")" = other ];                         ok $? "and the file is unchanged"
 
 mountpoint -q "$MNT"; ok $? "still mounted at the end"
