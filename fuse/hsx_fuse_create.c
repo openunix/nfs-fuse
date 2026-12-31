@@ -78,6 +78,7 @@ reply:
 	/* Every entry reply counts one lookup the kernel will forget later.
 	 * The inode may be an old one (same file handle), so add, not set. */
 	hsx_fuse_ref_inc(newhi, 1);
+	hsx_silly_open(newhi);
 
 	hsx_fuse_fill_reply(newhi, &e);
 	fuse_reply_create(req, &e, fi);

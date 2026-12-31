@@ -156,6 +156,26 @@ refreshes its idea of the object from the attributes the server returns with
 the reply. There is no
 close-to-open revalidation and no delegation: a change made by another client
 becomes visible when those timeouts expire.
+.SS "Files removed while open"
+A file that is removed, or overwritten by
+.BR rename (2),
+while a process on this mount still has it open is renamed to
+.BR .nfsXXXX
+in its directory and removed at the last close (NFSv3 and NFSv4), as the
+Linux NFS client does; until then it reports a link count of 0. Such a file
+stays behind if
+.B nfs-fuse
+dies before the last close, and
+.BR rmdir (2)
+of its directory gives ENOTEMPTY. A directory cannot be kept: an open
+directory that is removed reports a link count of 0 and cannot be read.
+.SS "Access times"
+The server sets the access time, when a file is read. The mount flags
+.BR noatime ,
+.BR relatime
+and
+.BR strictatime
+have no effect on it.
 .SH SECURITY
 Every request is sent to the server with
 .B AUTH_SYS

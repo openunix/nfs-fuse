@@ -1,6 +1,6 @@
 #!/bin/bash
 # xfstests (contrib/xfstests) on NFSv4 mounts of nfs-fuse: a list of generic
-# tests that pass and finish in a few seconds each (about 3 minutes in all).
+# tests that pass and finish quickly (about 4 minutes in all).
 # Skipped unless the submodule is checked out and xfstests builds.
 #
 # Set XFSTESTS_ARGS to run something else, e.g. XFSTESTS_ARGS="-g quick"
@@ -11,21 +11,21 @@ need_submodule contrib/xfstests/check
 command -v make >/dev/null || skip "no make"
 
 TESTS="generic/002 generic/005 generic/023 generic/029 generic/030
-	generic/080 generic/087 generic/088 generic/098 generic/123
-	generic/126 generic/128 generic/131 generic/135 generic/141
-	generic/169 generic/193 generic/198 generic/207 generic/210
-	generic/212 generic/221 generic/236 generic/245 generic/246
-	generic/248 generic/249 generic/257 generic/258 generic/308
-	generic/309 generic/314 generic/317 generic/355 generic/360
-	generic/362 generic/378 generic/393 generic/394 generic/401
-	generic/406 generic/412 generic/423 generic/428 generic/430
-	generic/431 generic/432 generic/433 generic/437 generic/443
-	generic/448 generic/465 generic/490 generic/519 generic/532
-	generic/564 generic/565 generic/591 generic/597 generic/598
-	generic/609 generic/632 generic/634 generic/637 generic/638
-	generic/639 generic/647 generic/678 generic/680 generic/706
-	generic/708 generic/729 generic/755 generic/763 generic/525
-	generic/696"
+	generic/035 generic/080 generic/087 generic/088 generic/095
+	generic/098 generic/123 generic/126 generic/128 generic/131
+	generic/135 generic/141 generic/169 generic/193 generic/198
+	generic/207 generic/210 generic/212 generic/221 generic/236
+	generic/245 generic/246 generic/248 generic/249 generic/257
+	generic/258 generic/308 generic/309 generic/314 generic/317
+	generic/355 generic/360 generic/362 generic/378 generic/393
+	generic/394 generic/401 generic/406 generic/412 generic/423
+	generic/428 generic/430 generic/431 generic/432 generic/433
+	generic/437 generic/443 generic/448 generic/451 generic/465
+	generic/490 generic/519 generic/525 generic/532 generic/564
+	generic/565 generic/591 generic/597 generic/598 generic/609
+	generic/632 generic/634 generic/637 generic/638 generic/639
+	generic/647 generic/678 generic/680 generic/696 generic/706
+	generic/708 generic/729 generic/755 generic/763"
 ARGS=${XFSTESTS_ARGS:-$TESTS}
 
 # build a private copy: the submodule itself stays clean

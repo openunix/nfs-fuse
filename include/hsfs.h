@@ -128,7 +128,14 @@ struct hsfs_inode
 	uint64_t          ino;
 	dev_t i_rdev;
 	unsigned long     generation;
-  
+
+	/* Silly rename (kept by the FUSE layer, see fuse/hsx_fuse_silly.c): a
+	 * file that is removed while open is renamed to ".nfsXXXX" and
+	 * removed at the last close. */
+	int i_opens;			/* open files of this inode */
+	struct hsfs_inode *silly_dir;	/* directory of the hidden name */
+	char *silly_name;		/* the hidden name, or NULL */
+	int i_gone;			/* a removed directory that is still open */
 };
 
 /* All the i_ except i_state is actually in hsfs_iattr */

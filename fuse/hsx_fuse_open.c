@@ -29,6 +29,7 @@ void hsx_fuse_open (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 			fuse_reply_err(req, err);
 		} else {
 			fi->fh = fh;
+			hsx_silly_open(inode);
 			fuse_reply_open(req, fi);
 		}
 		DEBUG_OUT(" err:%d", err);
@@ -44,6 +45,8 @@ void hsx_fuse_open (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 	}
 	else {
 		fi->fh = fh;
+		if ((inode = hsfs_ilookup(sb, ino)))
+			hsx_silly_open(inode);
 		fuse_reply_open(req, fi);
 	}
 	DEBUG_OUT(" fh:%lu",fh);	

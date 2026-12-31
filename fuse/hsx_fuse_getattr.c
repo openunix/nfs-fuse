@@ -27,9 +27,15 @@ void hsx_fuse_getattr(fuse_req_t req, fuse_ino_t ino,
 		goto out;
 	}
 	memset(&st, 0, sizeof(st));
+	if (inode->i_gone) {	/* a removed directory, still open: nothing to ask */
+		hsfs_generic_fillattr(inode, &st);
+		err = 0;
+	} else
 	err = HSFS_NOP(inode->sb, getattr, inode, &st);
 	if(err)
 		goto out;
+	if (inode->silly_name)
+		st.st_nlink = 0;	/* removed, but still open */
  out:
 	DEBUG_OUT("ino : %lu ,with errno : %d.\n", inode->ino,  err);
 	if (err)

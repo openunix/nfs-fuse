@@ -203,12 +203,19 @@ static int reconnect(struct rpc_context *rpc)
 }
 
 static __thread int last_state_lost;
+static __thread int last_state_status;	/* nfsstat4 that set it */
 
 /* Did the last COMPOUND of this thread fail because the server no longer
  * knows our client ID or open state (restart, expired lease)? */
 int h4_state_lost(void)
 {
 	return last_state_lost;
+}
+
+/* ... and was it NFS4ERR_OLD_STATEID (the stateid is older than the server's)? */
+int h4_state_old(void)
+{
+	return last_state_lost && last_state_status == NFS4ERR_OLD_STATEID;
 }
 
 static int is_state_error(int nfs_status)
@@ -313,8 +320,10 @@ static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		} else {
 			if (nfs_status)
 				*nfs_status = c->nfs_status;
-			if (is_state_error(c->nfs_status))
+			if (is_state_error(c->nfs_status)) {
 				last_state_lost = 1;
+				last_state_status = c->nfs_status;
+			}
 			if (retry && c->nfs_status == NFS4ERR_GRACE &&
 			    uses_open_state(ops, n)) {
 				/* A server in its grace period answers GRACE

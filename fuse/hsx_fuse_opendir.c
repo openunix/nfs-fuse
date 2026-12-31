@@ -27,6 +27,7 @@ void hsx_fuse_opendir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 		goto out;
 	}
 
+	hsx_silly_open(parent);
 	fuse_reply_open(req, fi);
 
 out:	
@@ -39,3 +40,13 @@ out:
 	return;
 }
 
+
+void hsx_fuse_releasedir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
+{
+	struct hsfs_inode *inode = hsfs_ilookup(fuse_req_userdata(req), ino);
+
+	(void)fi;
+	if (inode)
+		hsx_silly_release(inode);
+	fuse_reply_err(req, 0);
+}

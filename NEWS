@@ -1,5 +1,19 @@
 nfs-fuse NEWS -- release notes, newest first.
 
+Unreleased
+  * Files removed or overwritten by rename while still open stay usable (silly
+    rename to .nfsXXXX, removed at the last close), for NFSv3 and NFSv4
+    (xfstests generic/035).  An open directory that is removed reports a link
+    count of 0.
+  NFSv4.0
+  * Fixed EIO and endless recovery on a file that one process keeps open while
+    others open and close it: the CLOSE of the last other open could kill the
+    shared stateid (xfstests generic/095 and generic/451).  OLD_STATEID is
+    now answered by using the newer stateid, not by recovery.
+  Tests
+  * make check: t0023 (xfstests, if contrib/xfstests is checked out), t0024
+    (silly rename, NFSv4 and NFSv3), t0025 (open/close race).
+
 0.3.4 (2026-12-31)
   NFSv4.0
   * Open files survive a server restart or a lease expiry: the client connects

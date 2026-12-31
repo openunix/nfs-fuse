@@ -66,7 +66,7 @@ void hsx_fuse_rename(fuse_req_t req, fuse_ino_t parent, const char *name,
 		goto out;
 	}
 
-	if ((err = HSFS_NOP(hi->sb, rename, hi, name, newhi, newname))) {
+	if ((err = hsx_silly_rename(hi, name, newhi, newname))) {
 		goto out;
 	}
 out:

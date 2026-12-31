@@ -39,7 +39,7 @@ void hsx_fuse_unlink(fuse_req_t req, fuse_ino_t parent, const char *name)
 		goto out;
 	}
 
-	if ((err = HSFS_NOP(hi->sb, unlink, hi, name))) {
+	if ((err = hsx_silly_unlink(hi, name))) {
 		goto out;
 	}
 out:

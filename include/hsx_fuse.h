@@ -318,6 +318,7 @@ extern void hsx_fuse_readdir_plus(fuse_req_t req,  fuse_ino_t ino,  size_t size,
  * @param fi[in,out] the file information
  **/
 extern void hsx_fuse_opendir(fuse_req_t req,  fuse_ino_t ino,  struct fuse_file_info  *fi);
+extern void hsx_fuse_releasedir(fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi);
 
 /**
  * @brief Mount NFS filesystem (get root filehandle)
@@ -397,6 +398,14 @@ static inline unsigned long hsx_fuse_ref_dec(struct hsfs_inode *inode, unsigned 
 	FUSE_ASSERT(val <= inode->private);
 	return __sync_sub_and_fetch(&(inode->private), val);
 }
+
+/* Silly rename (fuse/hsx_fuse_silly.c): files removed while open stay alive. */
+void hsx_silly_open(struct hsfs_inode *inode);
+void hsx_silly_release(struct hsfs_inode *inode);
+int hsx_silly_rmdir(struct hsfs_inode *parent, const char *name);
+int hsx_silly_unlink(struct hsfs_inode *parent, const char *name);
+int hsx_silly_rename(struct hsfs_inode *parent, const char *name,
+		     struct hsfs_inode *newparent, const char *newname);
 
 /* Remember who is asking, for the owner of whatever this request creates. */
 static inline void hsx_fuse_set_caller(fuse_req_t req)

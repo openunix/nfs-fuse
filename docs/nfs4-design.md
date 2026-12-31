@@ -588,3 +588,39 @@ are not recovered (there is no byte-range locking yet). No `OPEN_DOWNGRADE`.
 (`/proc/fs/nfsd/nfsv4leasetime`, `nfsv4gracetime`), starts it, and restarts it
 three times with files open: I/O inside the grace period, after it, and on a
 file renamed in between. It puts the original times back at the end.
+
+
+## 14. Files removed while open (silly rename), and the OPEN/CLOSE race
+
+**Silly rename** is the same for NFSv3 and NFSv4 and lives in the FUSE layer
+(`fuse/hsx_fuse_silly.c`), not in a protocol: the server would delete a file
+that is unlinked or overwritten by `rename` while it is open, and every later
+request on it would fail with `ESTALE` (xfstests generic/035).
+
+* The FUSE layer counts the open files of each inode (`i_opens`: `open`,
+  `create`, `opendir`; `release`, `releasedir`) and of the whole mount.
+* `unlink` and `rename` (over an existing name) look the victim up only when
+  some file is open at all. A regular file with `i_opens > 0` is renamed to
+  `.nfs<inode, 16 hex><counter, 8 hex>` in its own directory (the counter
+  starts from time and pid, so a name left over by a dead daemon is not
+  overwritten) and the call succeeds. The inode remembers the hidden name and
+  its directory (`silly_name`, `silly_dir`; the directory is kept alive by one
+  extra lookup count). If the file is closed meanwhile it is removed at once.
+* The last `release` removes the hidden name. The file reports `st_nlink` 0
+  until then (`hsfs_generic_fillattr()`, `getattr`).
+* A failed `rename` puts the file back under its name.
+* A **directory** cannot be kept. `rmdir`, or `rename` over an empty directory,
+  of an open directory sets `i_gone`: `getattr` is answered from the cached
+  attributes with `st_nlink` 0.
+* Only opens by this mount are known, a file open elsewhere is removed as before.
+
+**The OPEN/CLOSE race (NFSv4).** All opens of a file share one stateid on the
+server (section 11), and the last CLOSE ends it. An OPEN that the server
+executed between our decision to close (last reference gone) and the CLOSE
+itself got its stateid killed: every later READ and WRITE of that open failed
+with `BAD_STATEID`, recovery tried a reclaim (`NO_GRACE`) and opened by name
+again, thousands of times, and in the end gave `EIO` (generic/095, generic/451).
+Now an OPEN (up to the record of its result) and a CLOSE (from the last
+reference to the reply) exclude each other (`open_lock`). A request that gets
+`OLD_STATEID` because another open made the stateid newer after we copied it is
+repeated with the newer one, without recovery (`h4_state_old()`).

@@ -111,6 +111,7 @@ static struct fuse_lowlevel_ops hsfs_oper = {
 	.rename = hsx_fuse_rename,
 	.readdir = hsx_fuse_readdir,
 	.opendir = hsx_fuse_opendir,
+	.releasedir = hsx_fuse_releasedir,
 	.mknod = hsx_fuse_mknod,
 	.link = hsx_fuse_link,
 	.create = hsx_fuse_create,
