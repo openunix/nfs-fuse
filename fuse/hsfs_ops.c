@@ -23,7 +23,7 @@
 #include <fuse_log.h>
 #include <hsfs_nfs.h>
 
-#define LOG_FATTR_TIME(f, t) fuse_log(FUSE_LOG_DEBUG, "nfs_fattr: " #t "time: %lld.%ld\n", f->t##time.tv_sec, f->t##time.tv_nsec)
+#define LOG_FATTR_TIME(f, t) fuse_log(FUSE_LOG_DEBUG, "nfs_fattr: " #t "time: %lld.%09ld\n", f->t##time.tv_sec, f->t##time.tv_nsec)
 
 void hsfs_log_fattr(struct nfs_fattr *fattr)
 {
