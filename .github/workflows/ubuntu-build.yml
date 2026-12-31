@@ -36,12 +36,19 @@ jobs:
     - name: autogen.sh
       run: ./autogen.sh
     - name: configure
-      run: ./configure
+      run: ./configure --prefix=/usr --sbindir=/sbin
     - name: make
       run: make
     - name: start NFS server
       run: sudo systemctl start nfs-kernel-server
     - name: make check
       run: make check VERBOSE=1
+    - name: install check (mount -t nfs-fuse, fstab, mount -a, uninstall)
+      run: sudo -E make -C tests check TESTS=t0019-install.sh NFS_FUSE_TEST_INSTALL=1 VERBOSE=1
+      env:
+        NFS_FUSE_TEST_INSTALL: 1
+    - name: install check log
+      if: always()
+      run: cat tests/t0019-install.log
     - name: make distcheck
       run: make distcheck VERBOSE=1

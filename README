@@ -1,0 +1,5 @@
+nfs-fuse: an NFS client (NFSv3 and NFSv4.0) in user space, on libfuse3.
+
+See README.md for building and using it, docs/design.md for how it works,
+nfs-fuse(5) and mount.nfs-fuse(8) for the options, and docs/licensing.md for
+the licence of every part of the source.

@@ -18,6 +18,9 @@ HSFS_NFS3_FILES = $(HSFS_NFS3_H) $(HSFS_NFS3_XDR) $(HSFS_NFS3_X)
 HSFS_MNT_FILES = $(HSFS_MNT_H) $(HSFS_MNT_XDR) $(HSFS_MNT_X)
 HSFS_ACL3_FILES = $(HSFS_ACL3_H) $(HSFS_ACL3_XDR) $(HSFS_ACL3_X)
 
+# The generated headers must exist before anything is compiled (parallel make).
+BUILT_SOURCES = $(HSFS_NFS3_H) $(HSFS_MNT_H) $(HSFS_ACL3_H)
+
 noinst_LIBRARIES = libhsi_nfs3.a
 
 libhsi_nfs3_a_CPPFLAGS = $(AM_CPPFLAGS) $(TIRPC_HEADERS)
