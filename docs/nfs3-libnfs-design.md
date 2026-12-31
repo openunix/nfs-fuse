@@ -110,7 +110,7 @@ Consequences
    checks one symbol (`rpc_nfs3_getattr_task`) and a small macro set maps one
    name to the other (section 5.4).
 2. **NFS_ACL needs master.** In 5.0.x there is no NFSACL client in the public
-   API. See section 5.7 for the choice.
+   API; decided: disabled with 5.0.x, see section 5.7.
 3. **The program and version must be told to libnfs** when connecting
    (`rpc_connect_port_async` / `rpc_connect_program_async`), otherwise master
    misreads error replies to a READ (we hit this for NFSv4 in PR #42). Plain
@@ -266,22 +266,24 @@ sits for NFSv4 and with the same `connect_once()`. The `mount_data` parsing,
 
 ### 5.7 NFS_ACL
 
-The side protocol is used by `getxattr`/`setxattr` of
-`system.posix_acl_access` and `_default`. Choices:
+**Decision (maintainer): NFS_ACL is available only when libnfs has it.** Built
+with libnfs master (which has `rpc_nfsacl3_getacl_task()` and friends),
+`configure` defines `HAVE_RPC_NFSACL3` and ACLs work as today through
+`getxattr`/`setxattr` of `system.posix_acl_access` and `system.posix_acl_default`.
+Built with a 5.0.x libnfs (the distribution's), NFS_ACL is **disabled**:
 
-* **A (recommended).** Keep ACLs when libnfs has `rpc_nfsacl3_*_task()`
-  (master): `configure` defines `HAVE_RPC_NFSACL3`; without it, `getxattr`
-  of the ACL names returns `ENOTSUP` and the man page says so. The CI "source"
-  job (master) tests ACLs, the distro job does not.
-* B. Keep a tiny private NFS_ACL client on wire layer connection with hand-written XDR
-  (about 200 lines: `GETACL`/`SETACL` carry a few arrays). Works with every
-  libnfs, costs code that duplicates what libnfs master has, and needs libnfs
-  to let us send an arbitrary PDU, which the public API does not offer.
-* C. Drop NFS_ACL. Simplest; loses a feature that exists today.
+* no second connection to program 100227 is made at mount (no
+  "Not supported ACL" probing);
+* `getxattr`/`setxattr` of the ACL names return `ENOTSUP`, as for a server
+  without NFS_ACL today; other xattr names are unaffected;
+* the man page (limitations) and NEWS say that NFSv3 ACLs need a libnfs with
+  NFS_ACL support, and `nfs-fuse --version` (or the debug log at mount) says
+  whether it was built in.
 
-A needs nothing new and gets the feature for free as distributions move to
-libnfs 6 or later. If ACLs matter on the distribution's libnfs, B is possible
-afterwards and does not change anything else in this design.
+The CI source job (master) tests ACLs, the distro job tests that they are
+cleanly refused. No private NFS_ACL client is written. The previously
+considered alternatives (hand-written client, dropping ACLs everywhere) are
+rejected.
 
 ### 5.8 UDP
 
@@ -359,8 +361,8 @@ New:
 * `t0026-nfs3-reconnect`: restart `nfs-server` under a mounted NFSv3 file
   system, then read, write, create; with a non-idempotent op in flight if it
   can be timed (the NFSv3 counterpart of `t0022`).
-* ACL test (`getfacl`/`setfacl` round trip) in `t0021`, skipped without
-  `HAVE_RPC_NFSACL3`.
+* ACL test (`getfacl`/`setfacl` round trip) in `t0021` with `HAVE_RPC_NFSACL3`;
+  without it the same test checks that the ACL xattrs give `ENOTSUP`.
 * IPv6 mount (`[::1]:/export`) if the host's `nfsd` listens on it.
 * Large and unaligned reads and writes (1 byte, `rsize`+1, 1 MiB) against a
   checksum, the case that caught the NFSv4 zero-copy problems.
@@ -377,7 +379,7 @@ decoupling (PR #39).
 1. **Spike (no merge).** Verify the "(verify)" items: UDP, the AUTH_SYS group
    list, xid on resend, portmap + `rpc_connect_port_async` with the MOUNT
    program, `rpc_mount3_mnt_async` on 5.0.2. Output: a short note in this
-   document and a yes/no on sections 5.7 and 5.8.
+   document and a yes/no on section 5.8.
 2. **Wire layer skeleton and mount.** `nfs3/hsi_nfs3_rpc.c/.h` with the
    helpers (copied from NFSv4), `h3_mount()`, `h3_null()`; `hsi_nfs3_mount()`
    uses them for MOUNT and the ping, operations still on tirpc for this one
@@ -388,7 +390,7 @@ decoupling (PR #39).
    (create, mkdir, mknod, symlink, link, unlink, rmdir, rename); data and
    directories (read, write, readdir, readdirplus). The `NFS3_QUEUE` shim
    lands with the first group.
-4. **NFS_ACL** (option A of 5.7).
+4. **NFS_ACL** (5.7: only with libnfs that has it, disabled otherwise).
 5. **Remove tirpc**: `.x` files, `rpcgen`, configure and Makefile changes,
    CI packages, `REUSE.toml`, documents, NEWS.
 6. **Share the transport** (cleanup): move the helpers now present in both
@@ -432,8 +434,8 @@ These cost debugging time there; the NFSv3 wire layer starts with them done.
   AddressSanitizer for one CI run (`--enable-asan`, to be added).
 * **Type differences** (section 5.3) could hide layout assumptions; the
   `_Static_assert`s make them compile errors rather than data corruption.
-* **ACL without master** (5.7): a user-visible loss on distribution libnfs.
-  Open question for the maintainers: is option A acceptable, or is B required?
+* **ACL without master** (5.7): a user-visible loss on distribution libnfs;
+  accepted by the maintainer, documented.
 * **UDP**: same question for section 5.8 (recommended: drop it if the spike
   does not show it working).
 * **The NFSv3 `HSFS_NFS3_TEST` developer programs** are removed; say if
