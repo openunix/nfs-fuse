@@ -81,8 +81,6 @@ for _ in $(seq 1 50); do mountpoint -q "$MNT" && break; sleep 0.2; done
 
 n=0; failed=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed=1; fi; }
-# a known gap: reported as "not ok ... # TODO" and does not fail the test
-todo() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2 # TODO now works, make it a real check"; else echo "not ok $n - $2 # TODO known gap"; fi; }
 T="timeout 300"
 
 # type, permission bits, uid, gid, size, mtime with nanoseconds, link count, link target
@@ -149,8 +147,8 @@ $T ls "$MNT/synthetic/names/with space/x" >/dev/null 2>&1; [ $? != 0 ]; ok $? "a
 $T cat "$MNT/synthetic/links/dangling" >/dev/null 2>&1; [ $? = 1 ];    ok $? "dangling symlink gives ENOENT"
 [ "$(stat -c %s "$MNT/code" 2>/dev/null)" = "$(stat -c %s "$EXPORT/code")" ]; ok $? "directory size is passed through"
 
-# readdir should also return "." and ".." (design document, Part 1, section 9)
-[ "$($T ls -fa "$MNT/synthetic/names" | grep -c '^\.\.\?$')" = 2 ]; todo $? "readdir returns . and .."
+# readdir returns "." and ".."
+[ "$($T ls -fa "$MNT/synthetic/names" | grep -c '^\.\.\?$')" = 2 ]; ok $? "readdir returns . and .."
 
 # the mount must still be alive
 mountpoint -q "$MNT"; ok $? "still mounted at the end"

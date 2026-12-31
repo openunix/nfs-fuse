@@ -373,6 +373,9 @@ hsi_nfs_fhget(struct hsfs_super *sb, struct nfs_fh *fh, struct nfs_fattr *fattr)
 		inode->i_nlink = fattr->nlink;
 		inode->i_uid = fattr->uid;
 		inode->i_gid = fattr->gid;
+		if ((S_ISCHR(inode->i_mode) || S_ISBLK(inode->i_mode)) &&
+		    (fattr->valid & NFS_ATTR_FATTR_RDEV))
+			inode->i_rdev = fattr->rdev;
 		if (fattr->valid & (NFS_ATTR_FATTR_V3 | NFS_ATTR_FATTR_V4)) {
 			/*
 			 * report the blocks in 512byte units

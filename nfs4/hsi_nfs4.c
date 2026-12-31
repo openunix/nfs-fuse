@@ -16,6 +16,7 @@
 #include <errno.h>
 #include <grp.h>
 #include <pwd.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysmacros.h>
@@ -149,6 +150,113 @@ static mode_t nf4_to_fmt(uint32_t type)
 	case NF4FIFO:	return S_IFIFO;
 	default:	return 0;
 	}
+}
+
+/* ---- XDR writing (CREATE / SETATTR attribute lists) ---------------------- */
+
+struct wr {
+	struct h4_sattr *sa;
+	int err;
+};
+
+static void w32(struct wr *w, uint32_t v)
+{
+	uint32_t n = htonl(v);
+
+	if (w->sa->vlen + 4 > sizeof(w->sa->vals)) {
+		w->err = ENAMETOOLONG;
+		return;
+	}
+	memcpy(w->sa->vals + w->sa->vlen, &n, 4);
+	w->sa->vlen += 4;
+}
+
+static void w64(struct wr *w, uint64_t v)
+{
+	w32(w, (uint32_t)(v >> 32));
+	w32(w, (uint32_t)v);
+}
+
+/* owner and owner_group: the numeric id as a string, which servers that map
+ * names accept only with idmapping disabled (the common AUTH_SYS setup). */
+static void wid(struct wr *w, uint32_t id)
+{
+	char buf[16];
+	size_t len = (size_t)snprintf(buf, sizeof(buf), "%u", id);
+	size_t padded = (len + 3) & ~(size_t)3;
+
+	w32(w, (uint32_t)len);
+	if (w->sa->vlen + padded > sizeof(w->sa->vals)) {
+		w->err = ENAMETOOLONG;
+		return;
+	}
+	memset(w->sa->vals + w->sa->vlen, 0, padded);
+	memcpy(w->sa->vals + w->sa->vlen, buf, len);
+	w->sa->vlen += padded;
+}
+
+/* time_access_set / time_modify_set: server time, or a client time */
+static void wsettime(struct wr *w, int server_time, const struct timespec *t)
+{
+	if (server_time) {
+		w32(w, 0);			/* SET_TO_SERVER_TIME4 */
+		return;
+	}
+	w32(w, 1);				/* SET_TO_CLIENT_TIME4 */
+	w64(w, (uint64_t)(int64_t)t->tv_sec);
+	w32(w, (uint32_t)t->tv_nsec);
+}
+
+/*
+ * Build the attribute list for the attributes in @iattr->valid.  Values are
+ * written in ascending attribute number: size 4, mode 33, owner 36,
+ * owner_group 37, time_access_set 48, time_modify_set 54.
+ */
+static int encode_sattr(struct h4_sattr *sa, const struct hsfs_iattr *at)
+{
+	struct wr w = { sa, 0 };
+
+	memset(sa, 0, sizeof(*sa));
+	if (S_ISSETSIZE(at->valid)) {
+		sa->mask[0] |= W0(4);
+		w64(&w, (uint64_t)at->size);
+	}
+	if (S_ISSETMODE(at->valid)) {
+		sa->mask[1] |= W1(33);
+		w32(&w, at->mode & 07777);
+	}
+	if (S_ISSETUID(at->valid)) {
+		sa->mask[1] |= W1(36);
+		wid(&w, at->uid);
+	}
+	if (S_ISSETGID(at->valid)) {
+		sa->mask[1] |= W1(37);
+		wid(&w, at->gid);
+	}
+	/*
+	 * hsx_fuse_stat2iattr() sets HSFS_ATTR_ATIME for any explicit time and
+	 * adds HSFS_ATTR_ATIME_SET unless the caller asked for "now" (UTIME_NOW).
+	 */
+	if (at->valid & HSFS_ATTR_ATIME) {
+		sa->mask[1] |= W1(48);
+		wsettime(&w, !S_ISSETATIME(at->valid), &at->atime);
+	}
+	if (at->valid & HSFS_ATTR_MTIME) {
+		sa->mask[1] |= W1(54);
+		wsettime(&w, !S_ISSETMTIME(at->valid), &at->mtime);
+	}
+	return w.err;
+}
+
+/* CREATE only needs the mode */
+static int encode_mode(struct h4_sattr *sa, mode_t mode)
+{
+	struct hsfs_iattr at;
+
+	memset(&at, 0, sizeof(at));
+	at.valid = HSFS_ATTR_MODE;
+	at.mode = mode;
+	return encode_sattr(sa, &at);
 }
 
 static void rd_time(struct rd *r, struct timespec *t)
@@ -401,6 +509,217 @@ static int hsi_nfs4_read(struct hsfs_rw_info *rw)
 	return 0;
 }
 
+/* ---- namespace changes and setattr ----------------------------------------- */
+
+/* Decode @raw and bring @dir up to date from it.  A failure only costs a
+ * cache refresh, so it is not reported. */
+static void refresh_from(struct hsfs_inode *inode, struct h4_attr *raw)
+{
+	struct nfs4_attrs a;
+
+	memset(&a, 0, sizeof(a));
+	if (!decode_attrs(raw, &a))
+		nfs4_refresh(inode, &a.fattr);
+	h4_attr_free(raw);
+}
+
+/* Turn the object attributes of a CREATE into an inode. */
+static int inode_from(struct hsfs_super *sb, struct h4_attr *raw,
+		      struct hsfs_inode **new)
+{
+	struct nfs4_attrs a;
+	struct hsfs_inode *child;
+	int err;
+
+	memset(&a, 0, sizeof(a));
+	err = decode_attrs(raw, &a);
+	h4_attr_free(raw);
+	if (err)
+		return err;
+	if (!a.have_fh)
+		return EIO;
+	child = hsi_nfs_fhget(sb, &a.fh, &a.fattr);
+	if (IS_ERR(child))
+		return -PTR_ERR(child);
+	*new = child;
+	return 0;
+}
+
+static int do_create(struct hsfs_inode *parent, struct hsfs_inode **new,
+		     uint32_t type, const char *name, const char *linktext,
+		     mode_t mode, dev_t rdev)
+{
+	struct h4_sattr sa;
+	struct h4_attr obj, dir;
+	int err;
+
+	*new = NULL;
+	err = encode_mode(&sa, mode);
+	if (err)
+		return err;
+	err = h4_create(NFS4_NFS(parent->sb), FHARGS(parent), type, name,
+			linktext, major(rdev), minor(rdev), &sa, bm_attr, &obj,
+			&dir);
+	if (err)
+		return err;
+	refresh_from(parent, &dir);
+	return inode_from(parent->sb, &obj, new);
+}
+
+static int hsi_nfs4_mkdir(struct hsfs_inode *parent, struct hsfs_inode **new,
+			  const char *name, mode_t mode)
+{
+	return do_create(parent, new, NF4DIR, name, NULL, mode, 0);
+}
+
+static int hsi_nfs4_symlink(struct hsfs_inode *parent, struct hsfs_inode **new,
+			    const char *link, const char *name)
+{
+	struct h4_sattr sa;
+	struct h4_attr obj, dir;
+	int err;
+
+	*new = NULL;
+	memset(&sa, 0, sizeof(sa));	/* no attributes: servers use 0777 */
+	err = h4_create(NFS4_NFS(parent->sb), FHARGS(parent), NF4LNK, name,
+			link, 0, 0, &sa, bm_attr, &obj, &dir);
+	if (err)
+		return err;
+	refresh_from(parent, &dir);
+	return inode_from(parent->sb, &obj, new);
+}
+
+static int hsi_nfs4_mknod(struct hsfs_inode *parent, struct hsfs_inode **new,
+			  const char *name, mode_t mode, dev_t rdev)
+{
+	uint32_t type;
+
+	*new = NULL;
+	switch (mode & S_IFMT) {
+	case S_IFIFO:	type = NF4FIFO; break;
+	case S_IFSOCK:	type = NF4SOCK; break;
+	case S_IFCHR:	type = NF4CHR; break;
+	case S_IFBLK:	type = NF4BLK; break;
+	case S_IFREG:
+	case 0:
+		/* a regular file needs OPEN(CREATE); not implemented yet */
+		return EROFS;
+	default:
+		return EINVAL;
+	}
+	return do_create(parent, new, type, name, NULL, mode, rdev);
+}
+
+/* REMOVE removes anything, so check the type first to give the errors POSIX
+ * wants: unlink of a directory is EISDIR, rmdir of a file is ENOTDIR. */
+static int do_remove(struct hsfs_inode *parent, const char *name, int want_dir)
+{
+	struct h4_attr raw, dir;
+	struct nfs4_attrs a;
+	int err;
+
+	err = h4_lookup(NFS4_NFS(parent->sb), FHARGS(parent), H4_LOOKUP_NAME,
+			name, bm_attr, &raw);
+	if (err)
+		return err;
+	memset(&a, 0, sizeof(a));
+	err = decode_attrs(&raw, &a);
+	h4_attr_free(&raw);
+	if (err)
+		return err;
+	if (want_dir && !S_ISDIR(a.fattr.mode))
+		return ENOTDIR;
+	if (!want_dir && S_ISDIR(a.fattr.mode))
+		return EISDIR;
+
+	err = h4_remove(NFS4_NFS(parent->sb), FHARGS(parent), name, bm_attr,
+			&dir);
+	if (err)
+		return err;
+	refresh_from(parent, &dir);
+	return 0;
+}
+
+static int hsi_nfs4_unlink(struct hsfs_inode *parent, const char *name)
+{
+	return do_remove(parent, name, 0);
+}
+
+static int hsi_nfs4_rmdir(struct hsfs_inode *parent, const char *name)
+{
+	return do_remove(parent, name, 1);
+}
+
+static int hsi_nfs4_rename(struct hsfs_inode *parent, const char *name,
+			   struct hsfs_inode *newparent, const char *newname)
+{
+	struct h4_attr src, dst;
+	int err;
+
+	err = h4_rename(NFS4_NFS(parent->sb), FHARGS(parent), name,
+			FHARGS(newparent), newname, bm_attr, &src, &dst);
+	if (err)
+		return err;
+	refresh_from(parent, &src);
+	if (newparent != parent)
+		refresh_from(newparent, &dst);
+	else
+		h4_attr_free(&dst);
+	return 0;
+}
+
+static int hsi_nfs4_link(struct hsfs_inode *inode, struct hsfs_inode *newparent,
+			 const char *name)
+{
+	struct h4_attr file, dir;
+	int err;
+
+	err = h4_link(NFS4_NFS(inode->sb), FHARGS(inode), FHARGS(newparent),
+		      name, bm_attr, &file, &dir);
+	if (err)
+		return err;
+	refresh_from(newparent, &dir);
+	refresh_from(inode, &file);
+	return 0;
+}
+
+static int hsi_nfs4_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr,
+			    struct hsfs_iattr *attr)
+{
+	struct h4_sattr sa;
+	struct h4_attr raw;
+	struct nfs4_attrs a;
+	int err;
+
+	err = encode_sattr(&sa, attr);
+	if (err)
+		return err;
+	err = h4_setattr(NFS4_NFS(inode->sb), FHARGS(inode), &sa, bm_attr, &raw);
+	if (err)
+		return err;
+	memset(&a, 0, sizeof(a));
+	err = decode_attrs(&raw, &a);
+	h4_attr_free(&raw);
+	if (err)
+		return err;
+	*fattr = a.fattr;
+	return 0;
+}
+
+/* Until OPEN state exists there is no way to create or write a file. */
+static int hsi_nfs4_create(struct hsfs_inode *parent _U_,
+			   struct hsfs_inode **new, const char *name _U_,
+			   mode_t mode _U_)
+{
+	*new = NULL;
+	return EROFS;
+}
+
+static int hsi_nfs4_write(struct hsfs_rw_info *rw _U_)
+{
+	return EROFS;
+}
+
 /* ---- READDIR ----------------------------------------------------------- */
 
 static void ctx_free(struct hsfs_readdir_ctx *ctx)
@@ -421,16 +740,84 @@ static unsigned int clamp_u(unsigned int v, unsigned int lo, unsigned int hi)
 	return v < lo ? lo : (v > hi ? hi : v);
 }
 
+/*
+ * An NFSv4 server never lists "." and "..", but POSIX readdir (and ls -a)
+ * expects them, and the NFSv3 server provides them.  They are added at the
+ * start of a listing, and every offset we give the kernel increases along the
+ * listing (newer kernels do not like offsets that go backwards):
+ *   "." is offset 1, ".." is offset 2, a server cookie c is offset c + 2.
+ * A listing resumed at offset
+ *   0   starts from the beginning: "." ".." then the server's entries
+ *   1   continues with ".." then the server's entries
+ *   2   continues with the server's entries from its cookie 0
+ *   n>2 continues after the server's cookie n - 2
+ * Both stand for the directory itself: the kernel ignores their attributes.
+ */
+#define COOKIE_DOT	1ULL
+#define COOKIE_DOTDOT	2ULL
+#define COOKIE_SHIFT	2ULL
+
+static struct hsfs_readdir_ctx *dot_entry(struct hsfs_inode *dir,
+					  const char *name, uint64_t cookie,
+					  int plus)
+{
+	struct hsfs_readdir_ctx *c = calloc(1, sizeof(*c));
+
+	if (!c)
+		return NULL;
+	c->name = strdup(name);
+	if (!c->name) {
+		free(c);
+		return NULL;
+	}
+	c->off = cookie;
+	c->stbuf.st_ino = dir->real_ino;
+	c->stbuf.st_mode = S_IFDIR;
+	if (plus)
+		c->inode = hsfs_ilookup(dir->sb, dir->ino);	/* takes a reference */
+	return c;
+}
+
 static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 		      uint64_t cookie, struct hsfs_readdir_ctx **hrc, int plus)
 {
 	struct hsfs_super *sb = parent->sb;
 	struct nfs_inode *nfsi = NFS_I(parent);
-	struct hsfs_readdir_ctx *head = NULL, *tail = NULL;
-	struct h4_dirent *list, *de;
+	struct hsfs_readdir_ctx *head = NULL, *tail = NULL, *c;
+	struct h4_dirent *list = NULL, *de;
 	int err, eof;
 
 	*hrc = NULL;
+
+#define APPEND(entry) do {				\
+		if (tail)				\
+			tail->next = (entry);		\
+		else					\
+			head = (entry);			\
+		tail = (entry);				\
+	} while (0)
+
+	if (cookie == 0 || cookie == COOKIE_DOT) {
+		if (cookie == 0) {
+			c = dot_entry(parent, ".", COOKIE_DOT, plus);
+			if (!c) {
+				err = ENOMEM;
+				goto fail;
+			}
+			APPEND(c);
+		}
+		c = dot_entry(parent, "..", COOKIE_DOTDOT, plus);
+		if (!c) {
+			err = ENOMEM;
+			goto fail;
+		}
+		APPEND(c);
+	}
+	if (cookie <= COOKIE_DOTDOT)
+		cookie = 0;		/* the server's listing starts here */
+	else
+		cookie -= COOKIE_SHIFT;
+
 	err = h4_readdir(NFS4_NFS(sb), FHARGS(parent), cookie,
 			 (uint8_t *)&nfsi->cookieverf,
 			 clamp_u(count, 1024, 1U << 20),
@@ -438,10 +825,9 @@ static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 				 1U << 20),
 			 plus ? bm_dirent_plus : bm_dirent, &list, &eof);
 	if (err)
-		return err;
+		goto fail;
 
 	for (de = list; de; de = de->next) {
-		struct hsfs_readdir_ctx *c;
 		struct nfs4_attrs a;
 
 		if (!strcmp(de->name, ".") || !strcmp(de->name, ".."))
@@ -456,15 +842,11 @@ static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 			err = ENOMEM;
 			goto fail;
 		}
-		if (tail)
-			tail->next = c;
-		else
-			head = c;
-		tail = c;
+		APPEND(c);
 
 		c->name = de->name;
 		de->name = NULL;	/* now owned by the context */
-		c->off = de->cookie;
+		c->off = de->cookie + COOKIE_SHIFT;
 		c->stbuf.st_ino = a.fattr.fileid;
 		c->stbuf.st_mode = a.fattr.mode & S_IFMT;
 
@@ -486,6 +868,7 @@ static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 			c->inode = child;
 		}
 	}
+#undef APPEND
 	h4_dirlist_free(list);
 	*hrc = head;
 	return 0;
@@ -520,15 +903,17 @@ const struct hsfs_nfs_ops hsi_nfs4_ops = {
 	.readdir	= hsi_nfs4_readdir,
 	.readdir_plus	= hsi_nfs4_readdir_plus,
 	.read		= hsi_nfs4_read,
-	/* TODO: .open/.release with real OPEN state, then the write side */
+	.write		= hsi_nfs4_write,
+	/* TODO: .open/.release with real OPEN state, then write and create */
+	.create		= hsi_nfs4_create,
+	.mkdir		= hsi_nfs4_mkdir,
+	.mknod		= hsi_nfs4_mknod,
+	.symlink	= hsi_nfs4_symlink,
+	.link		= hsi_nfs4_link,
+	.unlink		= hsi_nfs4_unlink,
+	.rmdir		= hsi_nfs4_rmdir,
+	.rename		= hsi_nfs4_rename,
 };
-
-static int hsi_nfs4_setattr(struct hsfs_inode *inode _U_,
-			    struct nfs_fattr *fattr _U_,
-			    struct hsfs_iattr *attr _U_)
-{
-	return ENOSYS;
-}
 
 static struct hsfs_super_ops hsi_nfs4_sop = {
 	.alloc_inode	= nfs_alloc_inode,

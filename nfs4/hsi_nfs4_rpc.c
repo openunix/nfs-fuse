@@ -72,6 +72,10 @@ static int status_to_errno(int status)
 	case NFS4ERR_DELAY:
 	case NFS4ERR_GRACE:		return EAGAIN;
 	case NFS4ERR_SYMLINK:		return ELOOP;
+	case NFS4ERR_BADOWNER:
+	case NFS4ERR_BADNAME:
+	case NFS4ERR_BADCHAR:		return EINVAL;
+	case NFS4ERR_FILE_OPEN:		return EBUSY;
 	default:			return EIO;
 	}
 }
@@ -474,4 +478,180 @@ int h4_readdir(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	*eof = d.eof;
 	*list = d.head;
 	return 0;
+}
+
+/* ---- namespace changes -------------------------------------------------- */
+
+/*
+ * Collects every GETATTR of a reply in order into @slots (and the GETFH, if
+ * any, into the first slot).  Which slot is which is decided by the order of
+ * the operations the caller sent.
+ */
+struct multi_res {
+	struct h4_attr *slot[3];
+	unsigned int n;
+};
+
+static int h_multi(COMPOUND4res *res, void *priv)
+{
+	struct multi_res *m = priv;
+	unsigned int k = 0;
+	u_int i;
+	int err;
+
+	for (i = 0; i < res->resarray.resarray_len; i++) {
+		nfs_resop4 *ro = &res->resarray.resarray_val[i];
+
+		if (ro->resop == OP_GETFH && m->slot[0]) {
+			nfs_fh4 *fh = &ro->nfs_resop4_u.opgetfh.GETFH4res_u.resok4.object;
+
+			if (fh->nfs_fh4_len > H4_FHSIZE)
+				return EIO;
+			memcpy(m->slot[0]->fh, fh->nfs_fh4_val, fh->nfs_fh4_len);
+			m->slot[0]->fhlen = fh->nfs_fh4_len;
+		} else if (ro->resop == OP_GETATTR) {
+			if (k < m->n && m->slot[k]) {
+				err = copy_fattr(&ro->nfs_resop4_u.opgetattr.GETATTR4res_u.resok4.obj_attributes,
+						 m->slot[k]);
+				if (err)
+					return err;
+			}
+			k++;
+		}
+	}
+	/* every GETATTR we asked for must have been answered */
+	for (i = 0; i < m->n; i++)
+		if (m->slot[i] && !m->slot[i]->vals)
+			return EIO;
+	return 0;
+}
+
+static int run_multi(struct nfs_context *nfs, nfs_argop4 *op, unsigned int n,
+		     struct h4_attr *a, struct h4_attr *b, struct h4_attr *c,
+		     unsigned int nslots)
+{
+	struct multi_res m = { { a, b, c }, nslots };
+	unsigned int i;
+	int err;
+
+	for (i = 0; i < nslots; i++)
+		if (m.slot[i])
+			memset(m.slot[i], 0, sizeof(*m.slot[i]));
+	err = compound(nfs, op, n, h_multi, &m);
+	if (err)
+		for (i = 0; i < nslots; i++)
+			if (m.slot[i])
+				h4_attr_free(m.slot[i]);
+	return err;
+}
+
+static void set_name(component4 *c, const char *name)
+{
+	c->utf8string_len = strlen(name);
+	c->utf8string_val = (char *)name;
+}
+
+int h4_create(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
+	      uint32_t type, const char *name, const char *linktext,
+	      uint32_t dev1, uint32_t dev2, const struct h4_sattr *sa,
+	      const uint32_t bm[2], struct h4_attr *obj, struct h4_attr *dir)
+{
+	nfs_argop4 op[6];
+	CREATE4args *c;
+	unsigned int n = 0;
+
+	op_putfh(&op[n++], dirfh, dirfhlen);
+	op[n].argop = OP_CREATE;
+	c = &op[n].nfs_argop4_u.opcreate;
+	memset(c, 0, sizeof(*c));
+	c->objtype.type = (nfs_ftype4)type;
+	if (type == NF4LNK)
+		set_name(&c->objtype.createtype4_u.linkdata, linktext);
+	else if (type == NF4BLK || type == NF4CHR) {
+		c->objtype.createtype4_u.devdata.specdata1 = dev1;
+		c->objtype.createtype4_u.devdata.specdata2 = dev2;
+	}
+	set_name(&c->objname, name);
+	c->createattrs.attrmask.bitmap4_len = 2;
+	c->createattrs.attrmask.bitmap4_val = (uint32_t *)sa->mask;
+	c->createattrs.attr_vals.attrlist4_len = sa->vlen;
+	c->createattrs.attr_vals.attrlist4_val = (char *)sa->vals;
+	n++;
+	op[n++].argop = OP_GETFH;
+	op_getattr(&op[n++], bm);
+	op_putfh(&op[n++], dirfh, dirfhlen);
+	op_getattr(&op[n++], bm);
+	return run_multi(nfs, op, n, obj, dir, NULL, 2);
+}
+
+int h4_remove(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
+	      const char *name, const uint32_t bm[2], struct h4_attr *dir)
+{
+	nfs_argop4 op[3];
+
+	op_putfh(&op[0], dirfh, dirfhlen);
+	op[1].argop = OP_REMOVE;
+	set_name(&op[1].nfs_argop4_u.opremove.target, name);
+	op_getattr(&op[2], bm);	/* REMOVE leaves the directory current */
+	return run_multi(nfs, op, 3, dir, NULL, NULL, 1);
+}
+
+int h4_rename(struct nfs_context *nfs, const uint8_t *srcfh, uint32_t srcfhlen,
+	      const char *name, const uint8_t *dstfh, uint32_t dstfhlen,
+	      const char *newname, const uint32_t bm[2],
+	      struct h4_attr *srcdir, struct h4_attr *dstdir)
+{
+	nfs_argop4 op[7];
+	unsigned int n = 0;
+
+	op_putfh(&op[n++], srcfh, srcfhlen);
+	op[n++].argop = OP_SAVEFH;
+	op_putfh(&op[n++], dstfh, dstfhlen);
+	op[n].argop = OP_RENAME;
+	set_name(&op[n].nfs_argop4_u.oprename.oldname, name);
+	set_name(&op[n].nfs_argop4_u.oprename.newname, newname);
+	n++;
+	op_getattr(&op[n++], bm);	/* RENAME leaves the target directory current */
+	op[n++].argop = OP_RESTOREFH;
+	op_getattr(&op[n++], bm);
+	/* slot order is the GETATTR order: target directory, then source */
+	return run_multi(nfs, op, n, dstdir, srcdir, NULL, 2);
+}
+
+int h4_link(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	    const uint8_t *dirfh, uint32_t dirfhlen, const char *name,
+	    const uint32_t bm[2], struct h4_attr *file, struct h4_attr *dir)
+{
+	nfs_argop4 op[7];
+	unsigned int n = 0;
+
+	op_putfh(&op[n++], fh, fhlen);
+	op[n++].argop = OP_SAVEFH;
+	op_putfh(&op[n++], dirfh, dirfhlen);
+	op[n].argop = OP_LINK;
+	set_name(&op[n].nfs_argop4_u.oplink.newname, name);
+	n++;
+	op_getattr(&op[n++], bm);	/* the directory */
+	op_putfh(&op[n++], fh, fhlen);
+	op_getattr(&op[n++], bm);	/* the file: link count and ctime changed */
+	return run_multi(nfs, op, n, dir, file, NULL, 2);
+}
+
+int h4_setattr(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	       const struct h4_sattr *sa, const uint32_t bm[2],
+	       struct h4_attr *out)
+{
+	nfs_argop4 op[3];
+	SETATTR4args *a;
+
+	op_putfh(&op[0], fh, fhlen);
+	op[1].argop = OP_SETATTR;
+	a = &op[1].nfs_argop4_u.opsetattr;
+	memset(a, 0, sizeof(*a));		/* the anonymous stateid */
+	a->obj_attributes.attrmask.bitmap4_len = 2;
+	a->obj_attributes.attrmask.bitmap4_val = (uint32_t *)sa->mask;
+	a->obj_attributes.attr_vals.attrlist4_len = sa->vlen;
+	a->obj_attributes.attr_vals.attrlist4_val = (char *)sa->vals;
+	op_getattr(&op[2], bm);
+	return run_multi(nfs, op, 3, out, NULL, NULL, 1);
 }
