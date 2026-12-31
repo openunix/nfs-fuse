@@ -162,6 +162,38 @@ fi
 rm -f "$M/f2"; echo again > "$M/f2"; [ "$(cat "$E/f2")" = again ];             ok $? "unlink, then create the same name"
 $T rm -f "$M"/many*; [ "$(ls "$E" | grep -c '^many')" = 0 ];                   ok $? "rm of 100 files"
 
+# ---- the server really holds OPEN state (not just the anonymous stateid) -----------
+# Linux nfsd lists the open files of each client in /proc/fs/nfsd/clients/*/states.
+if ls /proc/fs/nfsd/clients/*/states >/dev/null 2>&1; then
+	st() { cat /proc/fs/nfsd/clients/*/states 2>/dev/null; }
+	echo data > "$E/statefile"	# made on the server: the mount finds it by lookup
+	ls "$M" >/dev/null
+	r=$(py '
+fd = os.open(sys.argv[1] + "/statefile", os.O_RDWR)
+os.system("cat /proc/fs/nfsd/clients/*/states > " + sys.argv[2])
+os.close(fd)' "$M" "$WORK/states.during")
+	grep -q 'type: open, access: rw.*filename: "[^"]*statefile".*owner: "nfs-fuse-owner/' "$WORK/states.during"; ok $? "a looked-up file is opened with real OPEN state (nfsd lists it)"
+	st | grep -q 'statefile'; [ $? != 0 ];                                    ok $? "and the state is gone after close"
+	r=$(py '
+fd = os.open(sys.argv[1] + "/statenew", os.O_CREAT | os.O_RDWR, 0o644)
+os.system("cat /proc/fs/nfsd/clients/*/states > " + sys.argv[2])
+os.close(fd)' "$M" "$WORK/states.new")
+	grep -q 'type: open, access: rw.*filename: "[^"]*statenew"' "$WORK/states.new"; ok $? "a created file is opened with real OPEN state"
+	r=$(py '
+a = os.open(sys.argv[1] + "/statefile", os.O_RDONLY)
+b = os.open(sys.argv[1] + "/statefile", os.O_WRONLY)
+os.close(a)
+os.system("cat /proc/fs/nfsd/clients/*/states > " + sys.argv[2])
+os.write(b, b"z"); os.close(b)' "$M" "$WORK/states.two")
+	[ "$r" = OK ] && grep -q 'filename: "[^"]*statefile"' "$WORK/states.two"; ok $? "closing one of two opens keeps the file's state until the last close"
+	st | grep -q 'statefile'; [ $? != 0 ];                                    ok $? "and the last close removes it"
+	: > "$M/stren"; ls "$M" >/dev/null; mv "$M/stren" "$M/stren2"
+	r=$(py 'fd = os.open(sys.argv[1] + "/stren2", os.O_RDWR); os.write(fd, b"w"); os.close(fd)' "$M")
+	[ "$r" = OK ] && [ "$(cat "$E/stren2")" = w ];                             ok $? "open after a rename (stale remembered name) still works"
+else
+	echo "ok - (skipped: no /proc/fs/nfsd/clients on this server)"
+fi
+
 # ---- a whole tree ------------------------------------------------------------------
 SRC=$(cd "$(dirname "$0")/.." && pwd)
 mkdir "$WORK/tree"; ( cd "$SRC" && tar cf - --exclude=.git --exclude='*.o' --exclude='*.lo' --exclude=autom4te.cache . 2>/dev/null ) | ( cd "$WORK/tree" && tar xf - )
