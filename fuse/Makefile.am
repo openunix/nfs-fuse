@@ -3,6 +3,14 @@ AM_CPPFLAGS = $(FUSE_CFLAGS) -I$(top_srcdir)/include -I$(top_srcdir) $(TIRPC_HEA
 AM_CFLAGS = -Wall -Wextra
 
 bin_PROGRAMS = nfs-fuse
+
+# mount(8) runs /sbin/mount.<type> for "mount -t <type>" and fstab entries.
+install-exec-hook:
+	$(MKDIR_P) $(DESTDIR)$(sbindir)
+	$(LN_S) -f $(bindir)/nfs-fuse $(DESTDIR)$(sbindir)/mount.nfs-fuse
+
+uninstall-hook:
+	rm -f $(DESTDIR)$(sbindir)/mount.nfs-fuse
 # The FUSE layer only reaches the NFSv3 code through the hsfs_nfs_ops table
 # and the mount entry points, which are referenced by a library that is
 # linked after libhsi_nfs3.a.  Tell the linker they are needed so that their

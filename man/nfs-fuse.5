@@ -73,10 +73,12 @@ Do not update or update access times.
 The options that only
 .BR mount (8)
 itself needs (\fBdefaults\fR, \fBauto\fR, \fBnoauto\fR, \fBuser\fR, \fBusers\fR,
-\fB_netdev\fR, \fBcomment\fR, ...) are not accepted by
-.B nfs-fuse
-when it is run directly; see
-.BR BUGS .
+\fB_netdev\fR, \fBnofail\fR, \fBcomment\fR, \fBrelatime\fR,
+\fBdiratime\fR, ...) are accepted and ignored, so that
+.B mount \-t nfs-fuse
+and
+.BR fstab (5)
+entries work.
 .SS "FUSE options"
 Options of libfuse are passed on to it. The ones that matter here:
 .TP
@@ -197,23 +199,6 @@ The NFS tuning options of
 .BR tcp ,
 and so on) are rejected as unknown options. The transfer sizes are negotiated
 with the server and the cache times are fixed.
-.IP \(bu 3
-The options
-.BR defaults ,
-.BR auto ,
-.BR noauto ,
-.BR user ,
-.BR users ,
-.BR nouser ,
-.BR owner ,
-.BR _netdev ,
-.BR comment ,
-.B diratime
-and the command line option
-.B \-n
-are rejected too. Take them out of the option string if
-.BR mount (8)
-passes them on.
 .SH "SEE ALSO"
 .BR mount.nfs-fuse (8),
 .BR mount (8),
