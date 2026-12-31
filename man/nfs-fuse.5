@@ -1,4 +1,4 @@
-.TH NFS-FUSE 5 "December 2026" "nfs-fuse 0.3.3" "File Formats"
+.TH NFS-FUSE 5 "December 2026" "nfs-fuse 0.3.4" "File Formats"
 .SH NAME
 nfs-fuse \- mount options and fstab format for file systems mounted with nfs-fuse
 .SH SYNOPSIS
@@ -128,19 +128,25 @@ ID and renews its lease while files are open. Opening a file uses an OPEN with
 the name the file was last seen under, checked against the file handle; if that
 is not possible (the name changed) the file is still usable through the
 anonymous stateid.
-Writes are sent to the server with
-.B FILE_SYNC
-stability, so they are on stable storage when the call returns and
-.BR fsync (2)
-has nothing more to do.
+Writes are sent to the server as
+.B UNSTABLE
+writes (direct I/O writes as
+.BR FILE_SYNC )
+and kept in memory until a
+.B COMMIT
+makes them stable: at
+.BR fsync (2),
+at
+.BR close (2)
+(an error is reported to the closing process), before the size of the file
+changes, and when 4 MB are waiting. If the server's write verifier changes (it
+restarted), the data is sent again.
 .PP
-If the server loses the client's state (a restart, or the lease expired), files
-that were open before that fail with
-.B EIO
-until they are closed and opened again. Recovery is not implemented.
-Right after a server restart, opens may fail with
-.B EAGAIN
-until the server's grace period ends.
+If the server restarts or the lease expires, files that are open keep working:
+the client connects again, gets a new client ID and opens the files again (it
+reclaims them during the server's grace period, or opens them by name after
+it). A request may wait for the grace period, up to 150 seconds. A file that
+was renamed or removed meanwhile continues without open state.
 POSIX ACLs are not supported with NFSv4.
 .SH CACHING
 The kernel caches file data (page cache). Attributes and directory entries are
