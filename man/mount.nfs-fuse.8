@@ -1,74 +1,218 @@
-.\"@(#)mount.nfs.8"
-.TH MOUNT.HSFS 8 "28 Sep 2012"
+.TH MOUNT.NFS-FUSE 8 "December 2026" "nfs-fuse 0.3.3" "System Administration"
 .SH NAME
-mount.hsfs, \- mount a Network File System
+mount.nfs-fuse, nfs-fuse \- mount an NFS file system in user space with FUSE
 .SH SYNOPSIS
-.BI "mount.hsfs" " remotetarget dir" " [\-rvVwfnsh] [\-t "version"] [\-o " hsfsoptions"]
+.B nfs-fuse
+[\fB\-rwvVfhsd\fR] [\fB\-o\fR \fIoptions\fR]
+.I server:/path
+.I mountpoint
+.br
+.B mount.nfs-fuse
+.I server:/path
+.I mountpoint
+[\fB\-rwvVfh\fR] [\fB\-o\fR \fIoptions\fR]
 .SH DESCRIPTION
-.BR mount.hsfs
-is a part of
-.BR hsfs (5)
-utilities package, which provides HSFS client functionality.
-.BR mount.hsfs
-is meant to be used by the
+.B nfs-fuse
+is an NFS client that runs as an ordinary process on top of FUSE
+(libfuse 3, low-level interface) instead of in the kernel.
+It speaks NFS version 3 (with the Solaris NFS_ACL side protocol for POSIX ACLs)
+and NFS version 4.0.
+.PP
+.I server:/path
+names the export, as in
+.BR mount.nfs (8):
+a host name, an IPv4 address or a bracketed IPv6 address, a colon, and the
+exported path.
+.I mountpoint
+is an existing directory.
+The program stays running as the daemon that serves the mount;
+the arguments may be given in either order.
+.PP
+.B mount.nfs-fuse
+is the name under which
 .BR mount (8)
-is used to mount HSFS file systems
-.I remotetarget
-is a server share usually in the form of
-.BR servername:/path/to/share.
-.I dir
-is the directory on which the file system is to be mounted.
-.SH OPEIONS
+looks for the helper of the file system type
+.BR nfs-fuse .
+The program is the same: install or link
+.B nfs-fuse
+as
+.I /sbin/mount.nfs-fuse
+to use
+.B mount \-t nfs-fuse
+or an
+.BR fstab (5)
+entry of that type.
+.PP
+To unmount, use
+.B fusermount3 \-u
+.I mountpoint
+(or
+.BR umount (8)
+as root).
+The daemon exits when the file system is unmounted.
+.SH OPTIONS
 .TP
-.BI "\-r"
-Mount file system readonly
+.B \-r
+Mount read-only (same as
+.BR "\-o ro" ).
 .TP
-.BI "\-v"
-Be verbose
+.B \-w
+Mount read-write (the default; same as
+.BR "\-o rw" ).
 .TP
-.BI "\-V"
-print version
+.B \-v
+Be verbose.
 .TP
-.BI "\-w"
-Mount file system read-write
+.B \-V
+Print the version of nfs-fuse, libfuse and the FUSE kernel interface, and exit.
 .TP
-.BI "\-f"
-Fake mount. Don't actually call the mount system call.
+.BR \-f ", " \-\-fake
+Fake mount: contact the server and mount the export (so that the arguments,
+the server name and the export path are checked), but do not start FUSE and
+exit.
+Together with
+.B \-o debug=0x10
+it logs the attributes of the root directory.
+.B Note:
+this is not "foreground", as it is in other FUSE programs; for that use
+.BR \-d .
 .TP
-.BI "\-n"
-Do not update
-.I /etc/mtab.
-for every mounted file system. Use this option to skip making an entry.
+.BR \-d ", " "\-o debug"
+Run in the foreground and print libfuse debug output (each request and
+its result).
 .TP
-.BI "\-h"
-Print help message.
+.B \-s
+Disable multi-threaded operation: one request at a time.
 .TP
-.BI "version"
-hsfs - currently, the only choice
+.BR \-h ", " \-\-help
+Print a short help text.
 .TP
-.BI "hsfsoptions"
-Refer to
-.BR mount.hsfs (8)
-or
-.BR hsfs (5)
-manual pages.
-.SH NOTE
-For further information please refer
-.BR hsfs (5)
+.BI \-o " options"
+A comma separated list of mount options. They are described in
+.BR nfs-fuse (5).
+The most useful are
+.BR nfsvers=4 ,
+.BR ro ,
+.B allow_other
 and
-.BR mount (8)
-manual pages.
+.BR default_permissions .
+.SH EXAMPLES
+Mount an export over NFS version 4.0, usable by the user who mounts it only:
+.PP
+.RS
+.nf
+nfs-fuse \-o nfsvers=4 server:/export /mnt/data
+.fi
+.RE
+.PP
+Mount it so that all users can use it, with the kernel checking their access
+(see
+.B SECURITY
+in
+.BR nfs-fuse (5)):
+.PP
+.RS
+.nf
+nfs-fuse \-o nfsvers=4,allow_other,default_permissions server:/export /mnt/data
+.fi
+.RE
+.PP
+Read-only NFS version 3 mount:
+.PP
+.RS
+.nf
+nfs-fuse \-o nfsvers=3,ro server:/export /mnt/data
+.fi
+.RE
+.PP
+Watch what a mount does (foreground, every request logged):
+.PP
+.RS
+.nf
+nfs-fuse \-d \-o nfsvers=4 server:/export /mnt/data
+.fi
+.RE
+.PP
+Unmount:
+.PP
+.RS
+.nf
+fusermount3 \-u /mnt/data
+.fi
+.RE
+.SH DEBUG FLAGS
+.BI "\-o debug=" N
+takes a hexadecimal number that selects debug output.
+The bits are:
+.TP
+.B 0x1 to 0x7
+libnfs debug level (the NFSv4 transport); 0 is off, larger values are more
+verbose. The value of the low three bits is passed to libnfs.
+.TP
+.B 0x8
+libfuse debug output (same as
+.BR \-d ).
+.TP
+.B 0x10
+Log the attributes returned by the mount (mainly for tests).
+.SH EXIT STATUS
+The exit status is the OR of these values:
+.TP
+.B 0
+success
+.TP
+.B 1
+incorrect invocation or permission
+.TP
+.B 2
+system error (out of memory, cannot connect, ...)
+.TP
+.B 4
+internal error or wrong version
+.TP
+.B 8
+interrupted by the user
+.TP
+.B 16
+problem with
+.I /etc/mtab
+or
+.I /etc/fstab
+.TP
+.B 32
+mount failure (the server refused or did not answer)
+.PP
+After a successful mount the process becomes the daemon and the exit status of
+the foreground process is 0.
+.SH BUGS
+The option
+.B \-n
+(do not update
+.IR /etc/mtab )
+is listed by
+.B \-h
+but rejected as an unknown option. See also
+.B BUGS
+in
+.BR nfs-fuse (5)
+for the mount options that are not accepted.
 .SH FILES
-.TP 18n
+.TP
 .I /etc/fstab
 file system table
 .TP
 .I /etc/mtab
 table of mounted file systems
-.PD
-.SH "SEE ALSO"
-.BR hsfs (5),
-.BR mount (8).
-
-
-
+.SH SEE ALSO
+.BR nfs-fuse (5),
+.BR mount (8),
+.BR fusermount3 (1),
+.BR mount.nfs (8),
+.BR exports (5)
+.PP
+The design is described in
+.I docs/design.md
+in the source tree.
+.SH AUTHORS
+Feng Shuo and contributors. Part of the option handling comes from
+nfs-utils; the NFSv4 transport is libnfs by Ronnie Sahlberg.
