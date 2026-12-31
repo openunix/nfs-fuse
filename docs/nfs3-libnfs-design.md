@@ -323,7 +323,7 @@ conversion move into `hsi_nfs3_rpc.c`.
   file handles (PR #38).
 * The test hook `HSFS_NFS3_TEST` programs in a few operation files link
   against tirpc; they are standalone developer tools that nothing builds in
-  `make check`. They are deleted with the port (no test depends on them).
+  `make check`. They are deleted with the port (no test depends on them); agreed by the maintainer.
 
 ## 8. Build and licensing
 
@@ -437,8 +437,8 @@ These cost debugging time there; the NFSv3 wire layer starts with them done.
 * **ACL without master** (5.7): a user-visible loss on distribution libnfs;
   accepted by the maintainer, documented.
 * **UDP** (5.8): kept only if the spike shows it working, agreed.
-* **The NFSv3 `HSFS_NFS3_TEST` developer programs** are removed; say if
-  someone still uses them.
+* **The NFSv3 `HSFS_NFS3_TEST` developer programs** are removed with the port
+  (agreed).
 
 ## 12. Alternatives considered
 
