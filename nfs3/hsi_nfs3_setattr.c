@@ -68,28 +68,30 @@ int hsi_nfs3_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr, struct h
 	else
 		args.new_attributes.size.set = FALSE;
 
-	if (S_ISSETATIME(attr->valid)) {
-		args.new_attributes.atime.set = SET_TO_CLIENT_TIME;
-		args.new_attributes.atime.set_time_u.time.seconds = attr->atime.tv_sec;
-		args.new_attributes.atime.set_time_u.time.nseconds = attr->atime.tv_nsec;
-	}
-	else
+	/*
+	 * hsx_fuse_stat2iattr() sets HSFS_ATTR_xTIME for any time change and
+	 * adds HSFS_ATTR_xTIME_SET unless the caller asked for "now".
+	 */
+	if (attr->valid & HSFS_ATTR_ATIME) {
+		if (S_ISSETATIME(attr->valid)) {
+			args.new_attributes.atime.set = SET_TO_CLIENT_TIME;
+			args.new_attributes.atime.set_time_u.time.seconds = attr->atime.tv_sec;
+			args.new_attributes.atime.set_time_u.time.nseconds = attr->atime.tv_nsec;
+		} else
+			args.new_attributes.atime.set = SET_TO_SERVER_TIME;
+	} else
 		args.new_attributes.atime.set = DONT_CHANGE;
-	
-	if (S_ISSETMTIME(attr->valid)) {
-		args.new_attributes.mtime.set = SET_TO_CLIENT_TIME;
-		args.new_attributes.mtime.set_time_u.time.seconds = attr->mtime.tv_sec;
-		args.new_attributes.mtime.set_time_u.time.nseconds = attr->mtime.tv_nsec;
-	}
-	else
+
+	if (attr->valid & HSFS_ATTR_MTIME) {
+		if (S_ISSETMTIME(attr->valid)) {
+			args.new_attributes.mtime.set = SET_TO_CLIENT_TIME;
+			args.new_attributes.mtime.set_time_u.time.seconds = attr->mtime.tv_sec;
+			args.new_attributes.mtime.set_time_u.time.nseconds = attr->mtime.tv_nsec;
+		} else
+			args.new_attributes.mtime.set = SET_TO_SERVER_TIME;
+	} else
 		args.new_attributes.mtime.set = DONT_CHANGE;
 
-	if (S_ISSETATIMENOW(attr->valid)) 
-		args.new_attributes.atime.set = SET_TO_SERVER_TIME;
-
-	if (S_ISSETMTIMENOW(attr->valid))
-		args.new_attributes.mtime.set = SET_TO_SERVER_TIME;
-	
 	args.guard.check = FALSE;
 	memset(&res, 0, sizeof(res));
 	err = hsi_nfs3_clnt_call(inode->sb, clntp, NFSPROC3_SETATTR,

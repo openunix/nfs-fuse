@@ -25,7 +25,13 @@ int hsi_nfs3_write(struct hsfs_rw_info* winfo)
 	args.data.data_val = winfo->data.data_val;
 	args.offset = winfo->rw_off;
 	args.count = winfo->rw_size;
-	args.stable = winfo->stable;
+	/*
+	 * Always FILE_SYNC: we keep no log of unstable data to resend if the
+	 * server's write verifier changes (a reboot), and nothing sends COMMIT,
+	 * so an UNSTABLE write could be lost silently.  fsync and close then
+	 * have nothing left to commit.
+	 */
+	args.stable = FILE_SYNC;
 
 	err = hsi_nfs3_clnt_call(sb, clnt, NFSPROC3_WRITE,
 			(xdrproc_t)xdr_write3args, (char *)&args, 

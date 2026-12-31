@@ -219,15 +219,26 @@ int hsi_nfs3_readdir_plus(struct hsfs_inode *parent, unsigned int count,
 		
 		nfs_init_fattr(&fattr);
 		hsi_nfs3_post2fattr(&entry->name_attributes, &fattr);
-		/* Actually, we should do lookup here..... */
-		if (!entry->name_handle.present){
-			err = ENOENT;
-			goto out3;
+		if (entry->name_handle.present) {
+			nfs_copy_fh3(&name_fh,
+				     entry->name_handle.post_op_fh3_u.handle.data.data_len,
+				     entry->name_handle.post_op_fh3_u.handle.data.data_val);
+			new = hsi_nfs_fhget(sb, &name_fh, &fattr);
+		} else if (!strcmp(entry->name, ".")) {
+			/* knfsd sends no handle for "." and ".." (at least at
+			 * the root of an export): "." is the directory itself. */
+			new = hsfs_ilookup(sb, parent->ino);
+			if (!new)
+				new = ERR_PTR(ENOENT);
+		} else {
+			/* The server did not return a handle: look it up. */
+			new = NULL;
+			err = hsi_nfs3_lookup(parent, &new, entry->name);
+			if (err)
+				new = ERR_PTR(err);
+			else if (!new)
+				new = ERR_PTR(ENOENT);
 		}
-		nfs_copy_fh3(&name_fh,
-			     entry->name_handle.post_op_fh3_u.handle.data.data_len, 
-			     entry->name_handle.post_op_fh3_u.handle.data.data_val);
-		new = hsi_nfs_fhget(sb, &name_fh, &fattr);
 		if (IS_ERR(new)){
 			err = PTR_ERR(new);
 			goto out3;
