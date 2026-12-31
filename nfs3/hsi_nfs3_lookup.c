@@ -106,6 +106,18 @@ int hsi_nfs3_lookup(struct hsfs_inode *parent,struct hsfs_inode **new,
 
 	DEBUG_IN("P_I(%p:%llu)", parent, parent->ino);
 
+	if (!strcmp(name, ".")) {
+		/* open_by_handle_at(): the kernel asks for "." of an inode it
+		 * has no name for, which may be a file; the server cannot
+		 * look "." up in a file.  It is the inode itself. */
+		struct stat st;
+
+		err = hsi_nfs3_getattr(parent, &st);
+		if (!err)
+			*new = parent;
+		goto out;
+	}
+
 	hsi_nfs3_getfh3(parent, &args.dir);
 
 	args.name = (char *)name;

@@ -47,6 +47,12 @@ static void hsx_fuse_init_cap(struct hsfs_super *sb, struct fuse_conn_info *conn
 	CHECK_CAP(FUSE_CAP_READDIR_PLUS);
 #endif
 	
+#ifdef FUSE_CAP_EXPORT_SUPPORT
+	/* name_to_handle_at()/open_by_handle_at(): the kernel looks up "." and
+	 * ".." of an inode it has no name for */
+	CHECK_CAP(FUSE_CAP_EXPORT_SUPPORT);
+#endif
+
 	len = strlen(unsupported);
 	if (len){
 		unsupported[len - 2] = '\0';
