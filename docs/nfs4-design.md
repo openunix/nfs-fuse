@@ -1,0 +1,349 @@
+# NFSv4 in nfs-fuse: design (draft for review)
+
+This document has two parts that are meant to be reviewed together:
+
+* **Part 1: as built.** What is already on `main` (`1b3f4a0` dispatch layer,
+  `2996d0e` read-only NFSv4), why it is shaped the way it is, and where it is weak.
+* **Part 2: write support (proposal).** What comes next. Nothing in Part 2 is
+  implemented.
+
+Section numbers refer to the part they are in.
+
+---
+
+# Part 1: As built (read-only NFSv4.0)
+
+## 1. Why not just use libnfs' NFSv4 API
+
+The project depends on libnfs 5.0.3, and `lib/nfs_v4.c` is an imported copy of
+its NFSv4 client. Every operation there takes a **path** and re-walks it from the
+root (`nfs4_lookup_path_async`, 25 call sites). FUSE's low-level API works on
+**inodes**: `lookup(parent_ino, name)`, `readdir(dir_ino, cookie)`,
+`getattr(ino)`. There is no "(parent handle, name)" call, so a FUSE filesystem
+on top would need a path per inode, which breaks on rename and hard links and
+costs a full path walk per operation.
+
+Decision: use libnfs only as **transport** (connection, `rpc_nfs4_compound_async2`,
+the event loop) and mount setup, and build the operations ourselves as COMPOUNDs
+on file handles (`PUTFH` + op).
+
+## 2. Architecture
+
+```
+ FUSE kernel
+     |
+ fuse/hsx_fuse_*.c          unchanged FUSE handlers
+     |   HSFS_NOP(sb, op, ...)
+ sb->nops  (struct hsfs_nfs_ops)         <- chosen at mount time
+     |                          \
+ nfs3/hsi_nfs3_*.c         nfs4/hsi_nfs4.c       attribute decoding, glue to the inode layer
+ (Sun RPC, tirpc)               |                no libnfs types
+                           nfs4/hsi_nfs4_rpc.c   COMPOUND building/parsing, event loop
+                                |                no hsfs types
+                              libnfs (-lnfs)
+```
+
+Shared by both protocols: the inode layer (`nfs_common/hsi_nfs_inode.c`, `lib/hsfs_inode.c`),
+which is keyed by file handle and `fileid` and already works for NFSv4
+(`NFS_MAXFHSIZE` is 128 in both).
+
+**The two-file rule.** libnfs' XDR header (`libnfs-zdr.h`) redefines `CLIENT`,
+`svc_req` and `SVCXPRT`, which libtirpc declares too, and both define `nfs_fh3`.
+They can never be in one translation unit. So `hsi_nfs4_rpc.c` includes only
+libnfs headers and exposes a plain-C interface (raw attribute bytes, handles,
+strings: `include/hsi_nfs4_rpc.h`); `hsi_nfs4.c` includes only hsfs headers.
+This is enforced by nothing but a comment in `nfs4/Makefile.am`.
+
+## 3. Dispatch layer
+
+`struct hsfs_nfs_ops` (`include/hsfs_nfs_ops.h`) has one function pointer per
+operation the FUSE layer needs, plus optional `open`/`release`.
+`HSFS_NOP(sb, op, ...)` calls it, or yields `ENOSYS` if the protocol leaves it
+`NULL`. `sb->nops` is set in `hsi_fill_super()` (v3) and `hsi_nfs4_fill_super()` (v4).
+
+* All 19 call sites in `fuse/hsx_fuse_*.c` were converted mechanically.
+* `open`/`release` use the protocol's handlers only if it has them; otherwise
+  the old behaviour (a dummy `fi->fh`) is kept, so NFSv3 is untouched.
+* `fi->fh` is passed to `read`/`write` through `hsfs_rw_info.fh`.
+* Side effect: the FUSE objects no longer reference `hsi_nfs3_*`, so nothing
+  pulled `hsi_nfs3_mount.o` out of its archive before later libraries needed it.
+  `fuse/Makefile.am` forces it with `-Wl,-u,nfs3_do_mount` (and the v4 entry
+  point). Duplicating the libraries does not work: libtool removes duplicates.
+
+Result: NFSv3 behaviour is unchanged (same smoke results before and after).
+
+## 4. Transport (`hsi_nfs4_rpc.c`)
+
+* One mutex serializes calls: one connection, and libnfs' event loop is not
+  thread safe while FUSE runs multi-threaded. **One mount per process** is
+  assumed (the lock is a static).
+* Each call: `rpc_nfs4_compound_async2`, then poll (100 ms steps) and
+  `rpc_service` until the callback fires; 60 s overall limit.
+* The reply is only valid inside the callback, so a per-operation handler copies
+  what it needs there (attribute bytes, file handle, link text, data).
+* On timeout the call is **abandoned**: its record is heap allocated and flagged;
+  if the reply arrives later the callback frees it and does not touch the
+  caller's (gone) stack data.
+* `NFS4ERR_DELAY` and `NFS4ERR_GRACE` are retried (30 times, 200 ms apart).
+* `nfsstat4` is mapped to errno in one table (`ESTALE` for stale/bad handle/
+  bad cookie, `ENOTSUP` for not-supported, `ELOOP` for `SYMLINK`, `EIO` for
+  anything unknown).
+
+## 5. Attributes (`hsi_nfs4.c`)
+
+Requested sets (bitmaps over attribute numbers of RFC 7530):
+
+| Use | Attributes |
+|---|---|
+| getattr, lookup | type, change, size, fsid, fileid, mode, numlinks, owner, owner_group, rawdev, space_used, time_access, time_metadata, time_modify |
+| readdir | type, fileid |
+| readdirplus | the getattr set + `filehandle` |
+| statfs | files_avail/free/total, maxname, space_avail/free/total |
+
+The decoder walks the returned bitmap in ascending order and fails with `EIO` on
+an attribute it did not ask for. It fills `struct nfs_fattr`, setting a `valid`
+bit per attribute, because `hsi_nfs_fhget()` and `nfs_update_inode()` key off
+those bits. `mode` combines the permission bits with the S_IFMT type from `type`.
+
+Owner/group arrive as strings: a number, `uid@domain`, or `name@domain`. Numbers
+are used as is; names go through `getpwnam_r`/`getgrnam_r` with the domain
+stripped; unknown names become 65534. (The write side needs the reverse mapping,
+see Part 2.)
+
+## 6. Operations
+
+| Op | COMPOUND | Notes |
+|---|---|---|
+| getattr | `PUTFH, GETATTR` | refreshes the inode, then `hsfs_generic_fillattr()` |
+| lookup | `PUTFH, LOOKUP, GETFH, GETATTR` | `.` omits LOOKUP, `..` uses `LOOKUPP`; result goes through `hsi_nfs_fhget()` |
+| readdir | `PUTFH, READDIR` | cookie is FUSE's `off`; entries carry `d_type` from the type attribute |
+| readdirplus | same + `filehandle` attr | no LOOKUP per entry; falls back to LOOKUP if the server omits the handle |
+| readlink | `PUTFH, READLINK` | |
+| access | `PUTFH, ACCESS` | `ACCESS4_*` and `ACCESS3_*` have identical values, so FUSE's existing mask is passed through; `EACCES` if a supported, requested bit is not granted |
+| statfs | `PUTFH, GETATTR` | fills the same `sb` fields the v3 path fills |
+| read | `PUTFH, READ` | **anonymous stateid** (zeros), `rsize` chunks |
+
+READDIR sizing: `dircount` = FUSE buffer size, `maxcount` = 2x (4x for plus),
+each clamped (1 KiB to 1 MiB, with a floor of 8 KiB / 32 KiB for `maxcount`).
+The cookie verifier is kept in `nfs_inode->cookieverf` of the directory and sent
+only for non-zero cookies.
+
+## 7. Mount integration
+
+`hsfs_do_mount()` (lib/hsfs_nfs.c) still uses libnfs `nfs_mount2()` to connect
+and to learn the root file handle; the rest moved into `hsi_nfs4_fill_super()`:
+
+* selects v4 (`sb->version`, `sop`, `nops`), keeps the libnfs context in `sb->private`;
+* defaults like v3: `acregmin/max` 3/60, `acdirmin/max` 30/60, `namlen` 255
+  (replaced by the server's `maxname` at the first `statfs`), block size from
+  `hsfs_block_size()`, `rsize`/`wsize` from the server limits clamped to
+  4 KiB..128 KiB;
+* **fetches the root attributes with its own GETATTR** instead of using the
+  `nfs_fattr` libnfs' mount call fills, and builds the root inode from them.
+
+Before this, a v4 mount that got past `-f` (fake mount) dereferenced
+`sb->sop == NULL`. The old `t0011` test only passed because it stops before that.
+Unmount now destroys the libnfs context.
+
+## 8. Testing and results
+
+* `tests/t0012-nfs4-readonly.sh` (14 checks; skips with 77 without a server):
+  tree listing, 201-entry directory, content hashes, readlink, attributes
+  against the server, ENOENT, statfs, offset read, concurrent reads.
+* Same checks as a manual smoke test: NFSv4 12/12; NFSv3 11/12 before **and**
+  after (the one failure is pre-existing, see 9).
+* `make check`: 3/3.
+
+## 9. Known limitations and weak spots
+
+1. `.` and `..` are missing from listings (servers do not return them in v4).
+2. Writes return `ENOSYS` (should be `EROFS` until Part 2 lands).
+3. Reads use the anonymous stateid: not spec-ideal, accepted by Linux `nfsd`,
+   other servers unverified.
+4. Global lock: one RPC in flight; the lock is a static, so one mount per process.
+5. The cookie verifier lives on the directory inode, so two concurrent listings
+   of the same directory share it. Harmless unless the directory changes between
+   them (then `ESTALE`).
+6. A mount point inside the export (different `fsid`) is not treated specially.
+7. No attribute cache of our own: every `getattr` goes to the server (the kernel
+   caches using `acregmin`/`acdirmin`).
+8. Pre-existing and not touched: on an NFSv3 mount, listing the root directory
+   returns nothing (`find` sees only `.`), while subdirectories list fine. NFSv4
+   does not have this problem.
+
+## 10. Decision log
+
+| Decision | Alternatives | Why |
+|---|---|---|
+| libnfs as transport only | path-based libnfs API; another library | see 1 |
+| Table of function pointers per mount | `if (version == 4)` in every handler | one place to extend; v3 untouched |
+| Two translation units split on the XDR clash | `#define` tricks to rename types | fragile; the split also gives a clean interface |
+| Own GETATTR for the root | trust libnfs' `fattr` | its `valid` bits are not set the way the inode layer expects, and it was never exercised |
+| Anonymous stateid for reads | `OPEN` by remembered name | state is deferred to Part 2 where writes force it |
+
+---
+
+# Part 2: Write support (proposal)
+
+Status: **proposal, nothing implemented.**
+
+## 1. Goals and non-goals
+
+Goals
+
+* Everything the FUSE ops table already routes (`create`, `mkdir`, `mknod`,
+  `symlink`, `link`, `unlink`, `rmdir`, `rename`, `setattr`, `write`) works over
+  NFSv4.0 against Linux `nfsd`, with the same POSIX behaviour as the NFSv3 path.
+* Real NFSv4 open state, so that later work (locks, delegations, 4.1) has
+  somewhere to live.
+* Each step is shippable: tests pass and `main` stays usable after every PR.
+
+Non-goals (deliberately later)
+
+* NFSv4.1 (sessions, `CLAIM_FH`), pNFS.
+* Byte-range locks (`getlk`/`setlk`), delegations, ACLs, xattrs.
+* Server-reboot **recovery** beyond failing cleanly (see 6).
+* Performance work beyond correctness (one RPC in flight today, see 7).
+
+## 2. Where we start
+
+* All v4 operations are COMPOUNDs on file handles (`PUTFH` + op) in
+  `nfs4/hsi_nfs4_rpc.c`; `hsi_nfs4.c` decodes attributes and talks to the inode
+  layer. Calls are serialized by one lock (one connection, libnfs' event loop
+  is not thread safe).
+* Reads use the **anonymous stateid**; no open state exists.
+* libnfs' mount code established a client ID (`SETCLIENTID` + confirm) but
+  **never renews its lease**. We cannot rely on it for anything that holds state.
+* `write`, `create`, ... are `NULL` in `hsi_nfs4_ops`, so they return `ENOSYS`.
+* Not registered in `hsfs_oper` at all: `flush`, `fsync`, `releasedir`,
+  `fsyncdir`, `getlk`/`setlk`. The NFSv3 write path sends `UNSTABLE` writes and
+  never sends `COMMIT` (existing gap; not fixed here, but noted in 5).
+
+## 3. The central problem: FUSE `open` has no name
+
+NFSv4.0 `OPEN` is `PUTFH(parent) OPEN(name)`. FUSE `open(ino)` gives only an
+inode. (`CLAIM_FH` would fix this but is NFSv4.1-only.)
+
+| Option | How | Pros | Cons |
+|---|---|---|---|
+| A. Anonymous stateid for all I/O | no `OPEN` | trivial, stateless like v3 | Linux `nfsd` accepts it for reads (verified); for `WRITE` it is **not yet verified**, and other servers may refuse it; permission checked per `WRITE`, not at open; no open-state semantics, so locks/delegations later are blocked |
+| B. Remember `(parent fh, name)` per inode, `OPEN` by name | record at lookup / readdirplus / create | real state, spec-compliant | name can go stale (rename, unlink, name reused by another file) |
+| **C. B, verified, with A as fallback** | after `OPEN` do `GETFH` and compare with the inode's handle; mismatch -> `CLOSE` and fall back | handles stale names safely; works for hard links | slightly more code |
+
+**Recommendation: C.** The `GETFH` comparison is what makes B safe: without it
+a reused name would silently open the wrong file. Files created through FUSE
+`create` get their stateid straight from `OPEN(CREATE)`, so they never need the
+name. `rename` updates the remembered name; hard links keep whichever name was
+seen last, which is as good as any.
+
+Fallback A on mismatch is acceptable for reads and for writes on Linux `nfsd`;
+for other servers it degrades to `ESTALE`. This is a known limit until 4.1.
+
+## 4. State model
+
+* **Client ID.** Establish our own (`SETCLIENTID`, `SETCLIENTID_CONFIRM`) when
+  the first state is needed, instead of reaching into libnfs' private structs
+  (we pin libnfs 5.0.3, but its layout is not our API). Needed again for recovery.
+* **Lease.** Read `lease_time` (attr 10). A renew thread sends `RENEW` every
+  lease/2 **only while open state exists**; it takes the same RPC lock, so it
+  also keeps the lease alive when the mount is idle. Any other successful
+  state-using op renews implicitly, so the thread skips a tick when it was just
+  active.
+* **Open owner.** One open-owner for the whole mount. `seqid` increments per
+  `OPEN` / `OPEN_CONFIRM` / `CLOSE` / `OPEN_DOWNGRADE` and must be strictly
+  sequential. The global RPC lock gives this for free, but retries
+  (`DELAY`/`GRACE`) must not double-increment: **to verify against RFC 7530
+  section 9.1.7 before coding** (which errors advance the seqid).
+* **Open file object**, one per FUSE `open`/`create`, pointed to by `fi->fh`:
+  `{ stateid, fh, access mode, inode ref }`. Created by `open`/`create`, freed by
+  `release` after `CLOSE`. Per-FUSE-open rather than per-inode sharing like the
+  Linux client: simpler, more `OPEN`s on the wire. Revisit if it matters.
+* `OPEN` requests `share_access` from `fi->flags` (read / write / both),
+  `share_deny` none, and asks for **no delegation** (`OPEN4_SHARE_ACCESS_WANT_NO_DELEG`
+  is 4.1; in 4.0 we simply never implement the callback channel, so the server
+  will not grant one).
+* If the reply has `OPEN4_RESULT_CONFIRM`, send `OPEN_CONFIRM` and use its stateid.
+
+## 5. Operations
+
+Every mutating compound ends with `GETATTR` of the object (and of the parent
+directory when the namespace changed) so the inode cache is refreshed without
+another round trip.
+
+| FUSE op | COMPOUND |
+|---|---|
+| `open` | `PUTFH parent, OPEN(name, NOCREATE), GETFH, GETATTR` (+ `OPEN_CONFIRM`) |
+| `create` | `PUTFH parent, OPEN(name, CREATE GUARDED for O_EXCL / UNCHECKED, mode), GETFH, GETATTR` (+ confirm) |
+| `release` | `PUTFH fh, CLOSE(stateid)` |
+| `write` | `PUTFH fh, WRITE(stateid, off, stable, data), GETATTR`, chunked by `wsize` |
+| `mkdir` | `PUTFH parent, CREATE(NF4DIR, name, mode), GETFH, GETATTR` |
+| `symlink` | `PUTFH parent, CREATE(NF4LNK, name, target), GETFH, GETATTR` |
+| `mknod` | `PUTFH parent, CREATE(NF4BLK/CHR + specdata, NF4SOCK, NF4FIFO)`; regular files via `create` |
+| `unlink`, `rmdir` | `PUTFH parent, REMOVE(name)`; FUSE has two ops but `REMOVE` does both, so check the type first to return `EISDIR`/`ENOTDIR` (not atomic; same race as v3) |
+| `rename` | `PUTFH src, SAVEFH, PUTFH dst, RENAME(old, new)`, then update the remembered name |
+| `link` | `PUTFH file, SAVEFH, PUTFH newparent, LINK(name)` |
+| `setattr` | `PUTFH fh, SETATTR(stateid, attrs), GETATTR`; stateid is the open one for truncate if there is one, else anonymous |
+
+Details that need a decision or a check on the lab server:
+
+* **Owner/group strings.** Reads already accept `uid`, `uid@domain` and
+  `name@domain`. For `SETATTR`/`CREATE` we must produce one. Proposal: numeric
+  string when there is no passwd/group entry, otherwise `name@domain` with the
+  domain from `idmapd.conf`. *Check what Linux `nfsd` accepts with idmapping off.*
+* **Time attributes.** `time_access_set` / `time_modify_set` take either
+  "server time" or a client time; map `UTIME_NOW` to server time.
+* **Unlink of an open file.** Linux `nfsd` keeps the object alive while state
+  exists, so no client-side "silly rename". A server that answers
+  `NFS4ERR_FILE_OPEN` would need one; out of scope, error is passed through.
+* **Write stability.** Phase 1 sends `FILE_SYNC`: correct and simple, and
+  `flush`/`fsync` then have nothing to do (we still register them so they return
+  success). Phase 2 adds `UNSTABLE` + `COMMIT` with write-verifier tracking: the
+  client must keep unstable data until committed and resend if the verifier
+  changes.
+
+Cache coherence: `OPEN`'s `GETATTR` returns `change`; if it differs from the
+cached value, set `fi->keep_cache = 0` (close-to-open). `FUSE_CAP_AUTO_INVAL_DATA`
+is already requested.
+
+## 6. Errors and recovery
+
+* Phase 1 does **not** recover from a server restart. `STALE_CLIENTID`,
+  `STALE_STATEID`, `BAD_STATEID`, `EXPIRED` mark the open handle dead; further
+  I/O on it returns `EIO` and logs once. New opens work after we re-establish the
+  client ID.
+* `DELAY`/`GRACE` are already retried by the transport.
+* Phase 3 adds real recovery: re-`SETCLIENTID`, reclaim opens with
+  `CLAIM_PREVIOUS` inside the grace period, else re-open by name (section 3).
+
+## 7. Concurrency and performance
+
+One RPC in flight: the lock that makes libnfs safe also serializes every
+`WRITE`. Fine for correctness; it caps throughput at one `wsize` per round trip.
+Pipelining (several async calls outstanding, one event-loop thread, requests
+queued and completed by callback) is the obvious follow-up and would also remove
+the lock from the renew thread. Not part of this design.
+
+## 8. Milestones
+
+Metadata first because it needs no open state, which de-risks the rest.
+
+| # | Scope | Test |
+|---|---|---|
+| W1 | `mkdir`, `rmdir`, `unlink`, `symlink`, `link`, `rename`, `mknod`, `setattr` (anonymous stateid for truncate); `EROFS`/`ENOSYS` cleanup; `.` and `..` in listings | `t0013`: create/remove/rename trees, attributes, errors |
+| W2 | client ID, lease renewal, open-owner seqid, `OPEN`/`OPEN_CONFIRM`/`CLOSE`, `create`, `open`, `release`, `write` with `FILE_SYNC`, `flush`/`fsync`; name tracking with `GETFH` verification | `t0014`: write/read back, append, truncate, O_EXCL, rename/unlink while open |
+| W3 | `UNSTABLE` + `COMMIT` + verifier resend | `t0015` + fault injection |
+| W4 | restart recovery | `nfsd` restart test |
+| later | locks, delegations, 4.1 | |
+
+Beyond our own tests, run a POSIX suite against the mount. `/root/GitWork/xfstests`
+is already checked out; `generic/` tests for rename, unlink-while-open, truncate
+and permissions are the first targets.
+
+## 9. Questions for the reviewer
+
+1. Is **C** in section 3 acceptable, or should writes stay stateless (A) until 4.1?
+2. Own client-ID setup (section 4) versus reusing libnfs' state: OK to take the
+   cost of owning it?
+3. `FILE_SYNC` first (section 5), or is `UNSTABLE`+`COMMIT` needed from the start?
+4. W1 before W2, as proposed, or the other way round?
+5. Is it worth fixing the NFSv3 missing-`COMMIT` / missing `flush` now, or leave it?
