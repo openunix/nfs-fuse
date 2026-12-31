@@ -1,5 +1,10 @@
 nfs-fuse NEWS -- release notes, newest first.
 
+Unreleased
+  * Builds against the latest libnfs (master, 8.x) as well as 5.0.2 and later;
+    CI builds the master branch from source.
+  * The release tarball contains the README.* files that the documents link to.
+
 0.3.5 (2026-12-31)
   NFSv3 and NFSv4.0
   * A file that is removed, or overwritten by rename, while it is still open

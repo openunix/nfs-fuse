@@ -16,8 +16,8 @@ jobs:
       uses: fsfe/reuse-action@v5
 
   build:
-    # libnfs: the one of the distribution (5.0.2 on Ubuntu), and 5.0.3 built
-    # from source; only the public API of libnfs is used, any 5.0.2+ will do
+    # libnfs: the one of the distribution (5.0.2 on Ubuntu), and the latest
+    # upstream master built from source; only the public API of libnfs is used
     name: build (libnfs ${{ matrix.libnfs }})
     runs-on: ubuntu-latest
     strategy:
@@ -42,14 +42,14 @@ jobs:
       uses: actions/checkout@v4
       with:
         repository: sahlberg/libnfs
-        ref: libnfs-5.0.3
+        ref: master
         path: libnfs
     - name: Build and install libnfs
       if: matrix.libnfs == 'source'
       run: |
         mkdir libnfs/build
         cd libnfs/build
-        cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_FLAGS="-include sys/uio.h" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_VERBOSE_MAKEFILE=yes ..
+        cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_FLAGS="-include sys/uio.h -D_GNU_SOURCE" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_VERBOSE_MAKEFILE=yes ..
         make
         sudo make install
     - name: autogen.sh

@@ -172,7 +172,14 @@ static int connect_once(struct rpc_context *rpc, const char *host, int secs)
 	int result = 0;
 	time_t until = time(NULL) + secs;
 
+#ifdef HAVE_RPC_NFS4_COMPOUND_TASK2
+	/* Newer libnfs needs to know that this connection speaks NFSv4 (to
+	 * receive a READ reply straight into the caller's buffer). */
+	if (rpc_connect_port_async(rpc, host, NFS4_PORT, NFS4_PROGRAM, NFS_V4,
+				   connect_cb, &result) != 0)
+#else
 	if (rpc_connect_async(rpc, host, NFS4_PORT, connect_cb, &result) != 0)
+#endif
 		return EIO;
 	while (!result && time(NULL) < until) {
 		struct pollfd pfd;
@@ -272,6 +279,38 @@ static int uses_open_state(const nfs_argop4 *ops, unsigned int n)
 	return 0;
 }
 
+/* Where the data of a READ goes: libnfs after 5.0.x receives it straight into
+ * the caller's buffer instead of returning it in the COMPOUND result. */
+static __thread void *read_dest;
+static __thread size_t read_dest_len;
+
+/* Queue a COMPOUND; 0 or -1.  The call is rpc_nfs4_compound_async2() in
+ * libnfs 5.0.x.  Later versions have rpc_nfs4_compound_task2() (which returns
+ * the PDU) and must be given READ and WRITE through the _task calls, with that
+ * operation last in the COMPOUND. */
+static int queue_compound(struct rpc_context *rpc, rpc_cb cb,
+			  COMPOUND4args *args, void *priv, size_t hint)
+{
+#ifdef HAVE_RPC_NFS4_COMPOUND_TASK2
+	unsigned int n = args->argarray.argarray_len;
+	nfs_argop4 *last = n ? &args->argarray.argarray_val[n - 1] : NULL;
+
+	if (last && last->argop == OP_READ)
+		return rpc_nfs4_read_task(rpc, cb, read_dest, read_dest_len,
+					  args, priv) ? 0 : -1;
+	if (last && last->argop == OP_WRITE) {
+		WRITE4args *w = &last->nfs_argop4_u.opwrite;
+
+		return rpc_nfs4_write_task(rpc, cb, w->data.data_val,
+					   w->data.data_len, args, priv)
+			? 0 : -1;
+	}
+	return rpc_nfs4_compound_task2(rpc, cb, args, priv, hint) ? 0 : -1;
+#else
+	return rpc_nfs4_compound_async2(rpc, cb, args, priv, hint);
+#endif
+}
+
 static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		       handler_t handler, void *priv, int retry,
 		       int *nfs_status)
@@ -307,7 +346,7 @@ static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		c->priv = priv;
 
 		pthread_mutex_lock(&rpc_lock);
-		if (rpc_nfs4_compound_async2(rpc, sync_cb, &args, c, hint) != 0) {
+		if (queue_compound(rpc, sync_cb, &args, c, hint) != 0) {
 			free(c);
 			err = EIO;
 		} else if ((err = wait_for_reply(rpc, c)) != 0) {
@@ -319,6 +358,12 @@ static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		} else if (c->rpc_status != RPC_STATUS_SUCCESS) {
 			err = c->rpc_status == RPC_STATUS_TIMEOUT ?
 				ETIMEDOUT : EIO;
+			/* Newer libnfs fails the request when the connection
+			 * is gone (instead of rpc_service() returning an
+			 * error): connect again and resend. */
+			if (err == EIO && retry && ++reconnects <= 3 &&
+			    reconnect(rpc) == 0)
+				again = 1;
 			free(c);
 		} else {
 			if (nfs_status)
@@ -572,7 +617,9 @@ static int h_read(COMPOUND4res *res, void *priv)
 		return EIO;
 	ok = &ro->nfs_resop4_u.opread.READ4res_u.resok4;
 	r->n = ok->data.data_len < r->max ? ok->data.data_len : r->max;
+#ifndef HAVE_RPC_NFS4_COMPOUND_TASK2
 	memcpy(r->buf, ok->data.data_val, r->n);
+#endif
 	r->eof = ok->eof;
 	return 0;
 }
@@ -591,6 +638,8 @@ int h4_read(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	set_stateid(&op[1].nfs_argop4_u.opread.stateid, sid);
 	op[1].nfs_argop4_u.opread.offset = offset;
 	op[1].nfs_argop4_u.opread.count = count;
+	read_dest = buf;
+	read_dest_len = count;
 	err = compound(nfs, op, 2, h_read, &r);
 	*nread = r.n;
 	*eof = r.eof;
@@ -1478,7 +1527,27 @@ int h4_write(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	op_getattr(&op[2], bm);
 	p.m.slot[0] = post;
 	p.m.n = 1;
+#ifdef HAVE_RPC_NFS4_COMPOUND_TASK2
+	/* WRITE has to be the last operation: GETATTR goes in a COMPOUND of
+	 * its own, after the WRITE is done. */
+	p.m.slot[0] = NULL;
+	p.m.n = 0;
+	err = compound(nfs, op, 2, h_write, &p);
+	if (!err) {
+		struct multi_res m = { .n = 1 };
+
+		m.slot[0] = post;
+		/* The data is written: the attributes are a bonus (the server
+		 * may be busy, for instance just after a restart). */
+		if (compound(nfs, (nfs_argop4[]){ op[0], op[2] }, 2,
+			     h_multi, &m)) {
+			h4_attr_free(post);
+			memset(post, 0, sizeof(*post));
+		}
+	}
+#else
 	err = compound(nfs, op, 3, h_write, &p);
+#endif
 	if (err) {
 		h4_attr_free(post);
 		*written = 0;

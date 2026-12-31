@@ -192,9 +192,16 @@ Details: `README.libnfs` in the repository root. Summary:
   gone. Everything is compiled against the installed headers
   (`<nfsc/libnfs-raw-nfs4.h>`), so the XDR types always match the library;
   `configure.ac` takes the flags from `pkg-config libnfs` and wants 5.0.2 or
-  later. Tested with 5.0.2 and 5.0.3.
-* **CI.** Builds twice: with the distribution's `libnfs-dev`, and with the 5.0.3
-  tag built from source. It also starts `nfs-kernel-server` before `make check`,
+  later. Tested with 5.0.2, 5.0.3 and the master branch (8.x).
+  Master replaced `rpc_nfs4_compound_async2()` with `rpc_nfs4_compound_task2()`
+  and wants READ and WRITE sent with `rpc_nfs4_read_task()` / `rpc_nfs4_write_task()`
+  (the operation last in the COMPOUND, the READ data received into the caller's
+  buffer); `queue_compound()` in `nfs4/hsi_nfs4_rpc.c` hides the difference
+  (`HAVE_RPC_NFS4_COMPOUND_TASK2`), the post-write GETATTR then goes in a
+  COMPOUND of its own, and the connection is made with `rpc_connect_port_async()`
+  so that libnfs knows it speaks NFSv4.
+* **CI.** Builds twice: with the distribution's `libnfs-dev` (5.0.2), and with
+  the latest upstream master built from source. It also starts `nfs-kernel-server` before `make check`,
   and `make check` / `make distcheck` run with `VERBOSE=1`.
 * **Tests in CI.** t0012 accepts `nfs-server` or `nfs-kernel-server`, and
   re-runs itself under `sudo -n` when not root. Running it in CI exposed that
