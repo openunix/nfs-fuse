@@ -7,6 +7,10 @@
 
 skip() { echo "SKIP: $*"; exit 77; }
 
+# become root if we can (CI runs as an unprivileged user with passwordless sudo)
+if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null && sudo -n true 2>/dev/null; then
+	exec sudo -n "$0" "$@"
+fi
 [ "$(id -u)" = 0 ]            || skip "needs root"
 [ -c /dev/fuse ]              || skip "no /dev/fuse"
 command -v fusermount3 >/dev/null || skip "no fusermount3"
