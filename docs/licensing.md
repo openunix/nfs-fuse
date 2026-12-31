@@ -17,7 +17,6 @@ sources, it is not legal advice.
 | `nfs/libnfs-raw-nfs.h` | libnfs | BSD 2-clause |
 | `nfs4/libnfs-raw-nfs4.h` | libnfs, derived from RFC 3530 | the IETF Trust text of the RFC |
 | `nfs3/fstab.c`, `nfs3/nfs_mntent.c`, `include/fstab.h`, `include/nfs_mntent.h`, `include/nfs_paths.h`, `include/mount_constants.h`, `utils/mount/parse_dev.*` | nfs-utils (`README.nfs-utils`) | GPL-2.0-or-later |
-| `nfs_common/hsi_nfs_inode.c`, `lib/hsfs_inode.c` | adapted from Linux `fs/nfs/inode.c` and `fs/inode.c` | GPL-2.0-only (the kernel's licence; their headers say "or later", which the kernel code does not allow) |
 | `contrib/pjdfstest-c`, `contrib/pjdfstest-rust` | git submodules, test suites only | their own licences; never built into or shipped with nfs-fuse |
 
 Files that carry no notice at all (most headers and some of the 2012 sources)
@@ -46,18 +45,22 @@ Done:
   The ones with a "version 2 or later" header, and our own files without any
   notice, are `GPL-2.0-or-later`; the rewritten files are `GPL-3.0-or-later`.
 
-Still open, and they stop the program as a whole from being GPLv3:
+* `nfs_common/hsi_nfs_inode.c`, `lib/hsfs_inode.c` and `include/hsfs/err.h`
+  had been adapted from the Linux kernel (`fs/nfs/inode.c`, `fs/inode.c`,
+  `include/linux/err.h`). Almost all of the kernel code in them was disabled
+  (`#if 0`); they were rewritten to contain only what the program uses,
+  with the same function names, and the dead code was dropped. As a side
+  effect `IS_ERR()` now really detects error pointers (it never did).
 
-1. `nfs_common/hsi_nfs_inode.c` (about 1300 lines) is adapted from the Linux
-   NFS client's `fs/nfs/inode.c` and `lib/hsfs_inode.c` (about 320 lines) from
-   `fs/inode.c`. The kernel is GPL-2.0-only, so these two files are tagged
-   `GPL-2.0-only` and have to be rewritten (or kept out of the build) before
-   the whole can be GPLv3.
-2. `nfs3/fstab.c`, `nfs3/nfs_mntent.c` and a few headers (`fstab.h`,
+Still open:
+
+1. `nfs3/fstab.c`, `nfs3/nfs_mntent.c` and a few headers (`fstab.h`,
    `nfs_mntent.h`, `nfs_paths.h`, `mount_constants.h`, `nls.h`) come from
    nfs-utils, util-linux and glibc but lost their headers. They carry no SPDX
-   tag until the originals are checked and their notices put back.
-3. `nfs4/libnfs-raw-nfs4.h` (from the RFC text) has no SPDX tag.
+   tag until the originals are checked and their notices put back (they are
+   GPL-2.0-or-later or LGPL-2.1-or-later upstream, which is compatible with
+   GPLv3, but the exact notice should come from the original).
+2. `nfs4/libnfs-raw-nfs4.h` (from the RFC text) has no SPDX tag.
 
 ## Contributions
 

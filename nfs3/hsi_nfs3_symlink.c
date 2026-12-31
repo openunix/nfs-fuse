@@ -117,8 +117,8 @@ int hsi_nfs3_symlink(struct hsfs_inode *parent, struct hsfs_inode **new,
 
 	*new = hsi_nfs3_handle_create(sb, &res.diropres3_u.resok);
 	if(IS_ERR(*new)){
-		*new = NULL;
 		err = PTR_ERR(*new);
+		*new = NULL;
 	}
 out1:
 	clnt_freeres(sb->clntp, (xdrproc_t)xdr_diropres3, (char*)&res);
