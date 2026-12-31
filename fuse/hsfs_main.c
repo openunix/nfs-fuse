@@ -403,8 +403,39 @@ static const struct fuse_opt hsfs_cmdline_spec[] = {
 	HSFS_CMD_OPT("nfsvers=%d", nfsvers),
 	HSFS_CMD_OPT("vers=%d", nfsvers),
 
+	/* options mount(8) passes to a mount helper */
+	FUSE_OPT_KEY("-n", 'n'),
+	FUSE_OPT_KEY("-s", 's'),
+	FUSE_OPT_KEY("-v", 'v'),
+
 	FUSE_OPT_END
 };
+
+/*
+ * Options that only mean something to mount(8) or the mount.nfs family.
+ * They are accepted and dropped, as libfuse would reject them.
+ */
+static int hsfs_is_mount8_option(const char *opt)
+{
+	static const char *const names[] = {
+		"defaults", "auto", "noauto", "user", "users", "nouser",
+		"owner", "group", "_netdev", "nofail", "diratime",
+		"nodiratime", "relatime", "norelatime", "strictatime",
+		"nostrictatime", "lazytime", "nolazytime", "comment",
+		"x-systemd", "x-mount", "loop", "bg", "fg", "sloppy",
+		NULL
+	};
+	size_t n;
+	int i;
+
+	for (i = 0; names[i]; i++) {
+		n = strlen(names[i]);
+		if (!strncmp(opt, names[i], n) &&
+		    (opt[n] == '\0' || opt[n] == '=' || opt[n] == '.'))
+			return 1;
+	}
+	return 0;
+}
 
 static int hsfs_cmdline_proc(void *data, const char *arg, int key,
 			_U_ struct fuse_args *outargs)
@@ -429,6 +460,9 @@ static int hsfs_cmdline_proc(void *data, const char *arg, int key,
 			break;
 		case 'n':
 			nomtab = 1;
+			break;
+		case 's':
+			break;		/* sloppy: ignored anyway */
 		case FUSE_OPT_KEY_NONOPT:
 			if (hsfs_opts->spec)
 				ret = 1;	/* mount point */
@@ -436,6 +470,8 @@ static int hsfs_cmdline_proc(void *data, const char *arg, int key,
 				hsfs_opts->spec = xstrdup(arg);
 			break;
 		default:
+			if (hsfs_is_mount8_option(arg))
+				break;
 			ret = fuse_opt_add_opt(&(hsfs_opts->udata), arg);
 			if (ret == 0)
 				ret = 1; /* currently we send everything to fuse as we don't know what they want. */

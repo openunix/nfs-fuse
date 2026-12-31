@@ -33,15 +33,24 @@ is the name under which
 .BR mount (8)
 looks for the helper of the file system type
 .BR nfs-fuse .
-The program is the same: install or link
-.B nfs-fuse
-as
+The program is the same; \fBmake install\fR links it as
 .I /sbin/mount.nfs-fuse
-to use
+(next to the installation prefix's
+.IR sbin ),
+so
 .B mount \-t nfs-fuse
-or an
+and
 .BR fstab (5)
-entry of that type.
+entries of that type work. The options
+.BR \-n ,
+.B \-s
+and
+.B \-v
+that
+.BR mount (8)
+passes are accepted;
+.B \-n
+is honoured.
 .PP
 To unmount, use
 .B fusermount3 \-u
@@ -185,17 +194,14 @@ mount failure (the server refused or did not answer)
 After a successful mount the process becomes the daemon and the exit status of
 the foreground process is 0.
 .SH BUGS
-The option
-.B \-n
-(do not update
-.IR /etc/mtab )
-is listed by
-.B \-h
-but rejected as an unknown option. See also
+The NFS tuning options such as
+.B rsize
+and
+.B actimeo
+are rejected as unknown options; see
 .B BUGS
 in
-.BR nfs-fuse (5)
-for the mount options that are not accepted.
+.BR nfs-fuse (5).
 .SH FILES
 .TP
 .I /etc/fstab
