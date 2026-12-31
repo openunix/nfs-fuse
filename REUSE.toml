@@ -12,7 +12,7 @@ SPDX-FileCopyrightText = "2012-2026 Feng Shuo and the HSFS / nfs-fuse contributo
 
 # Everything that is not source code.
 [[annotations]]
-path = ["docs/**", "man/**", "tests/**", "*.md", "*.am", "configure.ac", "autogen.sh", "m4/**", ".github/**", ".gitignore", ".gitmodules", "AUTHORS", "ChangeLog", "NEWS", "README", "README.*", "INSTALL", "REUSE.toml"]
+path = ["docs/**", "man/**", "tests/**", "*.md", "**/*.am", "contrib/README.md", "configure.ac", "autogen.sh", "m4/**", ".github/**", ".gitignore", ".gitmodules", "AUTHORS", "ChangeLog", "NEWS", "README", "README.*", "INSTALL", "REUSE.toml"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2012-2026 Feng Shuo and the HSFS / nfs-fuse contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
@@ -20,21 +20,38 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 # The licence texts are not annotated; the test suites in contrib/ are git
 # submodules with their own licences and are not part of nfs-fuse.
 
-# Files copied unchanged from nfs-utils (see README.nfs-utils) that lost their
-# headers on import.  They are kept byte-for-byte as upstream has them, so the
-# licence is recorded here instead of in the files.  nfs-utils and the
-# util-linux / glibc code in it is GPL-2.0-or-later, which can be combined with
-# the GPL-3.0-or-later of the whole.
+# Files from nfs-utils (see README.nfs-utils) that have no licence notice, in
+# nfs-utils 2.7.1 as well as here: they come from the mount code that moved from
+# util-linux, whose default for code without a notice is GPL-2.0-or-later
+# (README.licensing), and nfs-utils itself has no "version 2 only" notice
+# anywhere.  Kept as upstream has them, so the licence is recorded here and
+# not in the files.  GPL-2.0-or-later can be combined with the GPL-3.0-or-later
+# of the whole.
 [[annotations]]
 path = ["nfs3/fstab.c", "nfs3/nfs_mntent.c", "include/fstab.h", "include/nfs_mntent.h", "include/nfs_paths.h", "include/mount_constants.h", "include/nls.h"]
 precedence = "override"
 SPDX-FileCopyrightText = "The nfs-utils, util-linux and glibc authors"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
-# rpcgen output from the RFC 3530 definitions, as shipped with libnfs (LGPL-2.1+).
-# The file keeps the Internet Society notice of the RFC.
+# rpcgen output of the RFC 3530 definitions, identical to libnfs 5.0.3.  libnfs
+# says its generated libnfs-raw-<protocol>.[ch] files are under the simplified
+# BSD licence (COPYING of libnfs).  The file keeps the Internet Society notice
+# of the RFC.
 [[annotations]]
 path = "nfs4/libnfs-raw-nfs4.h"
 precedence = "override"
 SPDX-FileCopyrightText = "The Internet Society (1998-2002)"
-SPDX-License-Identifier = "LGPL-2.1-or-later"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+# The XDR description of NFS version 3 (nfs3.x), from the nfs3_prot.x of the SFS
+# sources ("$Id: nfs3_prot.x,v 1.17 2002/10/11 kaminsky"), which in turn
+# transcribes the protocol of RFC 1813.  Neither the SFS copy nor this one has a
+# licence notice.  It only holds names, numbers and layouts of the protocol,
+# and is distributed here with nfs-fuse under the project's licence.  See
+# docs/licensing.md: replacing it by a new transcription of RFC 1813 (as was
+# done for mount.x and acl3.x) would remove the question.
+[[annotations]]
+path = "nfs3/nfs3.x"
+precedence = "override"
+SPDX-FileCopyrightText = "2012-2026 Feng Shuo and the HSFS / nfs-fuse contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

@@ -7,6 +7,14 @@ on:
     branches: [ "main" ]
 
 jobs:
+  reuse:
+    # every file must have a licence and a copyright (REUSE.toml, SPDX tags)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: REUSE compliance
+      uses: fsfe/reuse-action@v5
+
   build:
 
     runs-on: ubuntu-latest
