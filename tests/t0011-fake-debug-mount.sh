@@ -44,6 +44,10 @@ $cmd; ok $? "$cmd"
 touch -d '3 hours ago' -a "$testdir"
 touch -d '2 hours ago' -m "$testdir"
 
+# equal to within a microsecond: stat() and the server may round the last
+# digits differently on some filesystems (the old Perl test compared doubles)
+same() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d < 0.000001) }'; }
+
 # seconds.nanoseconds, the same form the debug output uses
 atime=$(stat -c %.9X "$testdir"); ctime=$(stat -c %.9Z "$testdir"); mtime=$(stat -c %.9Y "$testdir")
 
@@ -53,9 +57,9 @@ timeout 60 $cmd >"$result" 2>&1; ok $? "$cmd >$result 2>&1"
 logged() { grep -m1 "nfs_fattr: $1: " "$result" | sed "s/.*nfs_fattr: $1: //"; }
 
 satime=$(logged atime); sctime=$(logged ctime); smtime=$(logged mtime)
-[ -n "$satime" ] && [ "$satime" = "$atime" ]; ok $? "atime: $satime == $atime"
-[ -n "$sctime" ] && [ "$sctime" = "$ctime" ]; ok $? "ctime: $sctime == $ctime"
-[ -n "$smtime" ] && [ "$smtime" = "$mtime" ]; ok $? "mtime: $smtime == $mtime"
+[ -n "$satime" ] && same "$satime" "$atime"; ok $? "atime: $satime == $atime"
+[ -n "$sctime" ] && same "$sctime" "$ctime"; ok $? "ctime: $sctime == $ctime"
+[ -n "$smtime" ] && same "$smtime" "$mtime"; ok $? "mtime: $smtime == $mtime"
 
 echo "1..$n"
 exit $failed
