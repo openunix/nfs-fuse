@@ -287,12 +287,12 @@ rejected.
 
 ### 5.8 UDP
 
-`proto=udp` works today (tirpc `clntudp_bufcreate`). libnfs has a UDP context,
-but UDP with `rpc_connect_*` plus the master's read path is untested ground and
-NFSv3-over-UDP is deprecated (the Linux server disables it by default). Plan:
-keep `proto=udp` if step 1 shows it works with the shared transport, otherwise
-refuse it with a clear message (`proto=udp is not supported`), and note it in
-the man page and NEWS.
+**Decision (maintainer): agreed.** `proto=udp` works today (tirpc
+`clntudp_bufcreate`). libnfs has a UDP context, but UDP with the connect calls
+and master's read path is untested, and NFSv3 over UDP is deprecated (the Linux
+server disables it by default). The spike (step 1) tries it with the wire
+layer: if it works, `proto=udp` stays; if not, it is refused at mount with a
+clear message (`proto=udp is not supported`) and the man page and NEWS say so.
 
 ## 6. Operation mapping
 
@@ -379,7 +379,7 @@ decoupling (PR #39).
 1. **Spike (no merge).** Verify the "(verify)" items: UDP, the AUTH_SYS group
    list, xid on resend, portmap + `rpc_connect_port_async` with the MOUNT
    program, `rpc_mount3_mnt_async` on 5.0.2. Output: a short note in this
-   document and a yes/no on section 5.8.
+   document and the answer on UDP (5.8).
 2. **Wire layer skeleton and mount.** `nfs3/hsi_nfs3_rpc.c/.h` with the
    helpers (copied from NFSv4), `h3_mount()`, `h3_null()`; `hsi_nfs3_mount()`
    uses them for MOUNT and the ping, operations still on tirpc for this one
@@ -436,8 +436,7 @@ These cost debugging time there; the NFSv3 wire layer starts with them done.
   `_Static_assert`s make them compile errors rather than data corruption.
 * **ACL without master** (5.7): a user-visible loss on distribution libnfs;
   accepted by the maintainer, documented.
-* **UDP**: same question for section 5.8 (recommended: drop it if the spike
-  does not show it working).
+* **UDP** (5.8): kept only if the spike shows it working, agreed.
 * **The NFSv3 `HSFS_NFS3_TEST` developer programs** are removed; say if
   someone still uses them.
 
