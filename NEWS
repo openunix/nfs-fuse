@@ -1,14 +1,38 @@
 nfs-fuse NEWS -- release notes, newest first.
 
-Unreleased
-  * NFSv4.0 client: read-write, with open state, locking-free create/write,
-    hard links, symlinks, special files, setattr, xattr (ACL only), lease
-    renewal. UNSTABLE writes with COMMIT at fsync/close and verifier resend.
-  * Tested with the C and Rust pjdfstest (make check, with the submodules in
-    contrib/ checked out).
-  * "mount -t nfs-fuse" works: "make install" links sbin/mount.nfs-fuse.
-  * Man pages nfs-fuse(5) and mount.nfs-fuse(8) rewritten.
-  * docs/design.md describes the whole program.
+0.3.3 (2026-12-31)
+  NFSv4.0 client (new, -o nfsvers=4)
+  * Read and write: lookup, getattr, readdir(plus), readlink, statfs, create,
+    mkdir, mknod, symlink, link, unlink, rmdir, rename, setattr, ACL xattrs.
+  * Open state: client ID, lease renewal, open-owner sequence ids, OPEN,
+    OPEN_CONFIRM, CLOSE.  Files get the caller's owner and group.
+  * Writes are UNSTABLE and COMMITted at fsync, close, size changes and
+    every 4 MB; if the server's write verifier changes the data is sent
+    again.  Direct I/O writes are FILE_SYNC.
+  * Not yet: recovery after a server restart or lease expiry, locking,
+    delegations, NFSv4.1.
+  Mounting
+  * "make install" links sbin/mount.nfs-fuse, so "mount -t nfs-fuse" and
+    fstab entries work; the options only mount(8) knows (defaults, _netdev,
+    user, ...) and -n, -s, -v are accepted.  The NFS tuning options (rsize,
+    actimeo, ...) are still rejected (#9).
+  Licence
+  * The project is GPL-3.0-or-later.  Code that was copied from the Linux
+    kernel, Sun RPC and Solaris (CDDL) was rewritten, every file with a notice
+    has an SPDX tag, the licence texts are in LICENSES/ and REUSE.toml
+    covers the rest.  See docs/licensing.md.
+  * nfs-fuse -V and the man pages show a copyright and licence notice.
+  Fixes
+  * IS_ERR() never detected an error pointer; the error paths behind it work.
+  * A daemon that replied twice to FUSE_SETXATTR never exited after unmount.
+  * Fresh clones build: README is tracked, rpcgen headers are built first.
+  Tests and docs
+  * make check: t0010-t0020, including the C and Rust pjdfstest (they need
+    "git submodule update --init" and are skipped otherwise), and an install
+    check that CI runs (NFS_FUSE_TEST_INSTALL=1).
+  * New man pages nfs-fuse(5) and mount.nfs-fuse(8); docs/design.md describes
+    the whole program, docs/nfs4-design.md the NFSv4 part.
+  Known problems: #9 #12 #13 #14 #16 #17 #20 #21.
 
-0.3.3
-  * NFSv3 client on libfuse3, the last release before the NFSv4 work.
+0.3.2 and earlier
+  * NFSv3 client on libfuse3 (HSFS); see the git history.
