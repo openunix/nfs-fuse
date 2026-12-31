@@ -24,6 +24,8 @@ AC_USE_SYSTEM_EXTENSIONS
 AC_PROG_CC
 AC_PROG_INSTALL
 AM_PROG_CC_C_O
+AC_PATH_PROG([RPCGEN], [rpcgen])
+AS_IF([test "x$RPCGEN" = "x"], [AC_MSG_ERROR([You need rpcgen to build (package: rpcgen)])])
 # needed by automake >= 1.12 for static libraries (absent in very old automake)
 m4_ifdef([AM_PROG_AR], [AM_PROG_AR])
 
@@ -52,6 +54,9 @@ AC_CHECK_HEADERS([arpa/inet.h fcntl.h libintl.h limits.h memory.h mntent.h netdb
 AC_CHECK_HEADERS([sys/sysmacros.h poll.h utime.h net/if.h sys/statvfs.h])
 
 AC_CHECK_HEADERS([nfsc/libnfs-raw.h])
+
+# libtirpc's rpc/auth_gss.h (used by nfs3/hsi_nfs3_mount.c) includes this
+AC_CHECK_HEADER([gssapi/gssapi.h], [], [AC_MSG_ERROR([You need the GSSAPI headers (package: krb5-devel / libkrb5-dev)])])
 
 # check for sockaddr_storage
 dnl Check if sockaddr structure includes a "ss_family"

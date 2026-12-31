@@ -47,26 +47,26 @@ $(HSFS_ACL3_X) : acl3.x
 
 $(HSFS_NFS3_H) : $(HSFS_NFS3_X)
 	test -f $@ && rm -rf $@ || true
-	rpcgen -h -o $@ $<
+	$(RPCGEN) -h -o $@ $<
 
 $(HSFS_NFS3_XDR) : $(HSFS_NFS3_X) $(HSFS_NFS3_H)
 	test -f $@ && rm -rf $@ || true
-	rpcgen -c -C -o $@ $<
+	$(RPCGEN) -c -C -o $@ $<
 
 $(HSFS_MNT_H) : $(HSFS_MNT_X)
 	test -f $@ && rm -rf $@ || true
-	rpcgen -h -o $@ $<
+	$(RPCGEN) -h -o $@ $<
 
 $(HSFS_MNT_XDR) : $(HSFS_MNT_X) $(HSFS_MNT_H)
 	test -f $@ && rm -rf $@ || true
-	rpcgen -c -C -o $@ $<
+	$(RPCGEN) -c -C -o $@ $<
 
 $(HSFS_ACL3_H) : $(HSFS_ACL3_X)
 	test -f $@ && rm -rf $@ || true
-	rpcgen -h -o $@ $<
+	$(RPCGEN) -h -o $@ $<
 
 $(HSFS_ACL3_XDR) : $(HSFS_ACL3_X) $(HSFS_ACL3_H)
 	test -f $@ && rm -rf $@ || true
-	rpcgen -c -C -o $@ $<
+	$(RPCGEN) -c -C -o $@ $<
 
 CLEANFILES = $(HSFS_NFS3_FILES) $(HSFS_MNT_FILES) $(HSFS_ACL3_FILES)
