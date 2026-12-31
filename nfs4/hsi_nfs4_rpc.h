@@ -71,10 +71,17 @@ int h4_readlink(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 int h4_access(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	      uint32_t mask, uint32_t *supported, uint32_t *granted);
 
-/* Reads with the anonymous stateid.  At most @count bytes go into @buf. */
+/* An NFSv4 stateid (RFC 7530 section 3.3.12). */
+struct h4_stateid {
+	uint32_t seqid;
+	uint8_t other[12];
+};
+
+/* Reads with @sid, or the anonymous stateid when @sid is NULL.  At most
+ * @count bytes go into @buf. */
 int h4_read(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
-	    uint64_t offset, uint32_t count, void *buf, uint32_t *nread,
-	    int *eof);
+	    const struct h4_stateid *sid, uint64_t offset, uint32_t count,
+	    void *buf, uint32_t *nread, int *eof);
 
 /* @verf is the cookie verifier from the previous call (ignored for cookie 0)
  * and receives the new one. */
@@ -111,9 +118,65 @@ int h4_link(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	    const uint8_t *dirfh, uint32_t dirfhlen, const char *name,
 	    const uint32_t bm[2], struct h4_attr *file, struct h4_attr *dir);
 
+/* The same with an open stateid (NULL: anonymous), for a truncating open. */
+int h4_setattr_sid(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+		   const struct h4_stateid *sid, const struct h4_sattr *sa,
+		   const uint32_t bm[2], struct h4_attr *out);
+
 /* PUTFH, SETATTR(anonymous stateid), GETATTR */
 int h4_setattr(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	       const struct h4_sattr *sa, const uint32_t bm[2],
 	       struct h4_attr *out);
+
+/*
+ * Open state (milestone W2).  One client ID and one open-owner per mount (the
+ * whole library is one mount per process), created when the first file is
+ * opened.  The open-owner sequence id is kept here: it must be strictly
+ * sequential, so every operation that carries one holds the state lock from
+ * building the request to reading the reply.
+ */
+#define H4_ACCESS_READ	1
+#define H4_ACCESS_WRITE	2
+
+enum h4_create_mode {
+	H4_NOCREATE = 0,
+	H4_CREATE_UNCHECKED,	/* open the file if it exists */
+	H4_CREATE_GUARDED,	/* EEXIST if it exists (O_EXCL) */
+};
+
+struct h4_open_res {
+	struct h4_stateid sid;
+	uint32_t gen;		/* client generation; see h4_client_gen() */
+	struct h4_attr obj;	/* attributes and handle of the file */
+	struct h4_attr dir;	/* the parent directory, after a create */
+};
+
+/*
+ * PUTFH dir, OPEN(name), GETFH, GETATTR [, PUTFH dir, GETATTR(dir)] and
+ * OPEN_CONFIRM when the server asks for it.  @sa carries the attributes of a
+ * created file and may be NULL for H4_NOCREATE.
+ */
+int h4_open(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
+	    const char *name, uint32_t access, enum h4_create_mode create,
+	    const struct h4_sattr *sa, const uint32_t bm[2],
+	    struct h4_open_res *res);
+
+/* PUTFH, CLOSE.  A stateid of an older generation is already gone: success. */
+int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	     const struct h4_stateid *sid, uint32_t gen);
+
+/* Changes whenever the client ID is re-established; a stateid from another
+ * generation is dead. */
+uint32_t h4_client_gen(void);
+
+/* PUTFH, WRITE(FILE_SYNC), GETATTR.  @sid NULL: the anonymous stateid.  Writes
+ * at most @len bytes; *@written is what the server took. */
+int h4_write(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	     const struct h4_stateid *sid, uint64_t offset, const void *data,
+	     uint32_t len, const uint32_t bm[2], uint32_t *written,
+	     struct h4_attr *post);
+
+/* Stop the lease renewal thread (unmount). */
+void h4_state_shutdown(void);
 
 #endif /* _HSI_NFS4_RPC_H_ */

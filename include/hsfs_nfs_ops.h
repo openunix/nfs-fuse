@@ -49,6 +49,17 @@ struct hsfs_nfs_ops {
 	int (*open)(struct hsfs_inode *inode, int flags, uint64_t *fh);
 	void (*release)(struct hsfs_inode *inode, uint64_t fh);
 
+	/*
+	 * Create and open a regular file in one step (NFSv4 OPEN with CREATE);
+	 * @flags are the open(2) flags, *@fh the per-open state.  Used instead
+	 * of create() when present.
+	 */
+	int (*create_open)(struct hsfs_inode *parent, struct hsfs_inode **new,
+			   const char *name, mode_t mode, int flags,
+			   uint64_t *fh);
+	/* fsync(2): 0 when the data is already stable, else NULL (ENOSYS) */
+	int (*fsync)(struct hsfs_inode *inode, uint64_t fh, int datasync);
+
 	/* namespace changes */
 	int (*create)(struct hsfs_inode *parent, struct hsfs_inode **new,
 		      const char *name, mode_t mode);

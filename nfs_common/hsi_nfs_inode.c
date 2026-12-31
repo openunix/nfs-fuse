@@ -284,6 +284,7 @@ struct hsfs_inode *nfs_alloc_inode(struct hsfs_super *sb _U_)
 
 void nfs_destroy_inode(struct hsfs_inode *inode)
 {
+	free(NFS_I(inode)->pname);
 	free(NFS_I(inode));
 }
 

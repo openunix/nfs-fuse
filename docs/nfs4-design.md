@@ -373,7 +373,7 @@ Metadata first because it needs no open state, which de-risks the rest.
 | # | Scope | Test |
 |---|---|---|
 | W1 (**done**) | `mkdir`, `rmdir`, `unlink`, `symlink`, `link`, `rename`, `mknod`, `setattr` (anonymous stateid for truncate); `EROFS`/`ENOSYS` cleanup; `.` and `..` in listings | `t0014`: create/remove/rename trees, attributes, errors (the row said `t0013`; that test already exists) |
-| W2 | client ID, lease renewal, open-owner seqid, `OPEN`/`OPEN_CONFIRM`/`CLOSE`, `create`, `open`, `release`, `write` with `FILE_SYNC`, `flush`/`fsync`; name tracking with `GETFH` verification | `t0014`: write/read back, append, truncate, O_EXCL, rename/unlink while open |
+| W2 (**done**) | client ID, lease renewal, open-owner seqid, `OPEN`/`OPEN_CONFIRM`/`CLOSE`, `create`, `open`, `release`, `write` with `FILE_SYNC`, `flush`/`fsync`; name tracking with `GETFH` verification | `t0015`: write/read back, append, truncate, O_EXCL, rename/unlink while open (the row said `t0014`) |
 | W3 | `UNSTABLE` + `COMMIT` + verifier resend | `t0015` + fault injection |
 | W4 | restart recovery | `nfsd` restart test |
 | later | locks, delegations, 4.1 | |
@@ -448,3 +448,64 @@ into the inode (the code that did was in an `#if 0` block), so `stat` showed
 
 **Not done in W1:** `setattr` through an open file handle (`fi->fh`) is ignored,
 which is correct until W2; there is no recovery from a server restart (section 6).
+
+## 11. W2 as built
+
+The W2 row of section 8: regular files can be created, opened, written and
+read with real OPEN state. Choices taken from section 9: **C** for the missing
+name, our **own client ID**, **`FILE_SYNC`** writes.
+
+Files: `nfs4/hsi_nfs4_rpc.c` (state machine and the OPEN/CLOSE/WRITE
+COMPOUNDs), `nfs4/hsi_nfs4.c` (open files, name tracking), `fuse/hsx_fuse_create.c`
+and the new `fuse/hsx_fuse_fsync.c`, `tests/t0015-nfs4-write.sh` (45 checks).
+
+**Client ID and lease.** The first OPEN runs `SETCLIENTID` (callback address
+`0.0.0.0.0.0`, so no delegations) and `SETCLIENTID_CONFIRM`, and reads
+`lease_time`. A thread sends `RENEW` every lease/2 while any file is open. When
+the server answers `EXPIRED`/`STALE_CLIENTID` the client is dropped and a
+*generation* counter is bumped; files opened in an older generation fail I/O
+with `EIO` and their `CLOSE` is skipped. A restarted server is handled the same
+way (no reclaim yet: that is W4).
+
+**Open-owner sequence ids.** One open-owner per process generation. Every OPEN,
+OPEN_CONFIRM and CLOSE carries the owner's seqid, serialised by one lock. The
+seqid is consumed by every reply except `STALE_CLIENTID`, `STALE_STATEID`,
+`BAD_STATEID`, `BAD_SEQID`, `BADXDR`, `RESOURCE`, `NOFILEHANDLE` and `MOVED`
+(RFC 7530 9.1.7). `DELAY` and `GRACE` do consume it, so a retry rebuilds the
+request with the next one; `COMPOUND` therefore has a no-retry mode and the
+OPEN loop does its own retrying. No reply at all means the owner is replaced.
+A first open by a new owner needs `OPEN_CONFIRM` (`rflags & 2`).
+
+**One stateid per file.** All opens of a file by our one owner share one
+stateid whose seqid grows with each OPEN; a server answers `OLD_STATEID` to the
+older value. So each file has one shared record (`struct h4_ostate`, keyed by
+file handle) holding the newest stateid, reference-counted by the open files;
+the last release sends `CLOSE`. (Found by test: three descriptors on one file.)
+
+**Names (option C).** `lookup`, `readdir_plus` and the create operations record
+the parent handle and name in the inode (`pfh`, `pname`). `open` sends
+`PUTFH dir, OPEN(NOCREATE, name), GETFH, GETATTR` and compares the returned
+handle with the inode's. On a mismatch (the name now means another file) or
+`ENOENT`/`ESTALE` (renamed or removed) it drops that open and uses the
+anonymous stateid for this file instead. A rename does not update the name; the
+next lookup does. `EACCES` is returned as it is. Verified on the server through
+`/proc/fs/nfsd/clients/*/states`: opens of looked-up and created files show as
+`open` state.
+
+**Create.** `create` uses `OPEN(CREATE)`: `GUARDED` for `O_EXCL`, otherwise
+`UNCHECKED` (with size 0 for `O_TRUNC`), plus the mode. `mknod` of a regular
+file is the same call followed by a `CLOSE`.
+
+**`O_TRUNC` on open.** libfuse tells the kernel the filesystem truncates
+atomically, so `open` receives `O_TRUNC` and must truncate itself: a `SETATTR`
+of size 0 with the new stateid (found by test).
+
+**Write and fsync.** `WRITE` is `FILE_SYNC4`, at most `wsize` per call, followed
+by `GETATTR`; a short count is returned to the FUSE loop, a zero count is `EIO`.
+The libnfs request buffer must be sized for the payload (`alloc_hint`), or
+writes over about 3.5 KB fail. Since every write is stable, `fsync` has nothing
+to do and returns 0 (NFSv3 still has no `fsync`: `ENOSYS`).
+
+**Limits.** All COMPOUNDs still go through one lock; no restart recovery (W4);
+no `OPEN_DOWNGRADE` (a file stays open read-write once opened that way); the
+NFSv3 `COMMIT`/`flush` problems are untouched.

@@ -4,9 +4,6 @@
 # chmod, chown, truncate and utimes.  Every change made on the mount is checked
 # against the export on the server side, and the POSIX error cases are checked.
 #
-# Creating and writing regular files needs OPEN state (milestone W2): until then
-# they must fail cleanly with EROFS, which is checked here too.
-#
 # Same requirements as t0012; skipped (exit 77) when they are not met.
 
 skip() { echo "SKIP: $*"; exit 77; }
@@ -183,11 +180,12 @@ $T mkdir "$MNT/cachetest" && [ "$($T ls "$MNT" | grep -c '^cachetest$')" = 1 ]; 
 $T rmdir "$MNT/cachetest" && [ "$($T ls "$MNT" | grep -c '^cachetest$')" = 0 ]; ok $? "a removed directory disappears at once"
 $T ln -s seed "$MNT/vis" && [ -L "$MNT/vis" ] && $T unlink "$MNT/vis" && [ ! -L "$MNT/vis" ]; ok $? "a symlink appears and disappears at once"
 
-# ---- what is still read-only until W2 --------------------------------------------
-expect EROFS create "$MNT/newfile";                      ok $? "creating a regular file fails with EROFS (needs OPEN, milestone W2)"
-[ ! -e "$EXPORT/newfile" ];                                   ok $? "and nothing was created on the server"
-expect EROFS write "$MNT/other";                         ok $? "writing to a file fails with EROFS (milestone W2)"
-[ "$(cat "$EXPORT/other")" = other ];                         ok $? "and the file is unchanged"
+# ---- regular files (OPEN state, milestone W2; t0015 covers them in depth) ---------
+expect OK create "$MNT/newfile";                              ok $? "creating a regular file works"
+[ -f "$EXPORT/newfile" ];                                     ok $? "and it exists on the server"
+expect EEXIST create "$MNT/newfile";                          ok $? "O_EXCL on an existing name gives EEXIST"
+expect OK write "$MNT/other";                                 ok $? "writing to an existing file works"
+[ "$(head -c 1 "$EXPORT/other")" = x ];                       ok $? "and the data reached the server"
 
 mountpoint -q "$MNT"; ok $? "still mounted at the end"
 
