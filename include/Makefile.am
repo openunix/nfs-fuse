@@ -13,7 +13,6 @@ noinst_HEADERS = \
     nfs_paths.h  \
     nls.h  \
     xcommon.h \
-    hsfs/bitops.h \
     hsfs/compiler.h \
     hsfs/err.h  \
     hsfs/hash.h  \

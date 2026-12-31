@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* 
  * conn.h -- Connection routines for NFS mount / umount code.
  *

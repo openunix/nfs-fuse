@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  *void hsx_fuse_symlink(fuse_req_t req, const char *link,
  * 			fuse_ino_t parent, const char *name)

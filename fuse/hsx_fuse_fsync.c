@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /**
  * hsx_fuse_fsync: flush a file's data to stable storage on the server.
  */

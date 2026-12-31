@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef __HSI_NFS3_H__
 #define __HSI_NFS3_H__
 

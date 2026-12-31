@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /* This is the interface of our internal libnfs library */
 #ifndef _LIBNFSI_H_
 #define _LIBNFSI_H_

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #include <errno.h>
 #include <hsx_fuse.h>
 #include "hsi_nfs3.h"

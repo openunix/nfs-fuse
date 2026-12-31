@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*hsi_nfs3_write.c*/
 
 #include <errno.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * Copyright (C) 2012 Hu Yuwei, Shou Xiaoyun,
  *	Feng Shuo <steve.shuo.feng@gmail.com>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #ifndef __HSX_FUSE_H__
 #define __HSX_FUSE_H__ 

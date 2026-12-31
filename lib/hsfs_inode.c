@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0-only */ /* derived from Linux fs/inode.c, see docs/licensing.md */
 /*
  * Copyright (C) 2012 Feng Shuo <steve.shuo.feng@gmail.com>
  *
