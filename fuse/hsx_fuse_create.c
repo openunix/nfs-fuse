@@ -14,7 +14,6 @@ void hsx_fuse_create(fuse_req_t req, fuse_ino_t parent, const char *name,
 	struct fuse_entry_param e;
 	int mymode = 0;
 	int err =0;
-	unsigned long ref;
 	
 	DEBUG_IN("INO = %lu, MODE = %d", parent, mode);
 	
@@ -30,6 +29,7 @@ void hsx_fuse_create(fuse_req_t req, fuse_ino_t parent, const char *name,
 		err = EIO;
 		goto out;
 	}
+	hsx_fuse_set_caller(req);
 	fc = (struct fuse_ctx *) fuse_req_ctx(req);
 	if (NULL == fc) {
 		ERR("%s", "Getting fuse_ctx fail!");
@@ -74,8 +74,9 @@ void hsx_fuse_create(fuse_req_t req, fuse_ino_t parent, const char *name,
 	}
 
 reply:
-	ref = hsx_fuse_ref_xchg(newhi, 1);
-	FUSE_ASSERT(ref == 0);	/* Should be a new one... */
+	/* Every entry reply counts one lookup the kernel will forget later.
+	 * The inode may be an old one (same file handle), so add, not set. */
+	hsx_fuse_ref_inc(newhi, 1);
 
 	hsx_fuse_fill_reply(newhi, &e);
 	fuse_reply_create(req, &e, fi);

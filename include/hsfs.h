@@ -343,4 +343,16 @@ struct hsfs_cmdline_opts{
 #define HSFS_DEBUG_FOREGND 0xF
 #define HSFS_DEBUG_OPMOUNT 0x10
 
+/*
+ * The uid and gid of the request this thread is serving.  The protocol layers
+ * send every request with one credential, so they use this to give new files,
+ * directories, symlinks and device nodes the right owner.  Zero until a FUSE
+ * handler sets it (hsx_fuse_set_caller).
+ */
+struct hsfs_caller {
+	uint32_t uid;
+	uint32_t gid;
+};
+extern __thread struct hsfs_caller hsfs_caller;
+
 #endif

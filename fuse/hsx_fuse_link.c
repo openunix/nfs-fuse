@@ -38,6 +38,8 @@ hsx_fuse_link(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
 			goto out;
 		}
 		else{
+			/* the entry reply counts as a lookup of inop */
+			hsx_fuse_ref_inc(inop, 1);
 			hsx_fuse_fill_reply(inop,e);
 			fuse_reply_entry(req, e);
 			free(e);

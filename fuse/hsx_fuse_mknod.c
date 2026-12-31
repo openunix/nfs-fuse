@@ -9,7 +9,6 @@ hsx_fuse_mknod(fuse_req_t req, fuse_ino_t parent, const char *name,
 {
 	DEBUG_IN("name to mknod: %s",name);
 	int err=0;
-	unsigned long ref;
 	struct fuse_entry_param e;
 	// get the super block of hsfs
 	struct hsfs_super *hsfs_sb=fuse_req_userdata(req);
@@ -21,6 +20,7 @@ hsx_fuse_mknod(fuse_req_t req, fuse_ino_t parent, const char *name,
 		goto out;	
 	}
 	struct hsfs_inode *newinode=NULL;
+	hsx_fuse_set_caller(req);
 	err=HSFS_NOP(parentp->sb, mknod, parentp,&newinode,name,mode,rdev);
 
 	if (err)
@@ -31,8 +31,9 @@ hsx_fuse_mknod(fuse_req_t req, fuse_ino_t parent, const char *name,
 		goto out;
 	}
 
-	ref = hsx_fuse_ref_xchg(newinode, 1);
-	FUSE_ASSERT(ref == 0);	/* Should be a new one... */
+	/* Every entry reply counts one lookup the kernel will forget later.
+	 * The inode may be an old one (same file handle), so add, not set. */
+	hsx_fuse_ref_inc(newinode, 1);
 
 	hsx_fuse_fill_reply(newinode, &e);
 	fuse_reply_entry(req, &e);

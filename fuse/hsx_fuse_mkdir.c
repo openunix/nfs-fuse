@@ -12,7 +12,6 @@ void hsx_fuse_mkdir(fuse_req_t req, fuse_ino_t parent, const char *name,
 	struct fuse_entry_param e;
 	struct hsfs_super *sb = NULL;
 	const char *dirname = name;
-	unsigned long ref;
 
 	DEBUG_IN("ino:%lu.\n", parent);
 
@@ -31,6 +30,7 @@ void hsx_fuse_mkdir(fuse_req_t req, fuse_ino_t parent, const char *name,
 	}
 
 	
+	hsx_fuse_set_caller(req);
 	err = HSFS_NOP(hi_parent->sb, mkdir, hi_parent, &new, dirname, mode);
 	if(0 != err ) {
 		fuse_reply_err(req, err);
@@ -43,8 +43,9 @@ void hsx_fuse_mkdir(fuse_req_t req, fuse_ino_t parent, const char *name,
 		goto out;
 	}
 
-	ref = hsx_fuse_ref_xchg(new, 1);
-	FUSE_ASSERT(ref == 0);	/* Should be a new one... */
+	/* Every entry reply counts one lookup the kernel will forget later.
+	 * The inode may be an old one (same file handle), so add, not set. */
+	hsx_fuse_ref_inc(new, 1);
 	
 	hsx_fuse_fill_reply(new, &e);
 	fuse_reply_entry(req, &e);

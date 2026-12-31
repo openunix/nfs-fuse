@@ -1290,3 +1290,5 @@ module_param(enable_ino64, bool, 0644);
 module_init(init_nfs_fs)
 module_exit(exit_nfs_fs)
 #endif	/* __UNUSED__ */
+
+__thread struct hsfs_caller hsfs_caller;
