@@ -67,7 +67,8 @@ void hsfs_generic_fillattr(struct hsfs_inode *inode, struct stat *stat)
 {
 	stat->st_ino = inode->real_ino;
 	stat->st_mode = inode->i_mode;
-	stat->st_nlink = inode->i_nlink;
+	/* a file that is removed but still open has no name left */
+	stat->st_nlink = (inode->silly_name || inode->i_gone) ? 0 : inode->i_nlink;
 	stat->st_uid = inode->i_uid;
 	stat->st_gid = inode->i_gid;
 	stat->st_rdev = inode->i_rdev;
@@ -101,6 +102,7 @@ int hsfs_ll_setattr(struct hsfs_inode *inode, struct hsfs_iattr *sattr)
 
 static void free_inode(struct hsfs_inode *inode)
 {
+	free(inode->silly_name);
 	if (inode->sb->sop->destroy_inode)
 		inode->sb->sop->destroy_inode(inode);
 	else
@@ -122,6 +124,10 @@ static struct hsfs_inode *new_inode(struct hsfs_super *sb)
 	inode->sb = sb;
 	inode->generation = 0;
 	inode->private = 0;
+	inode->i_opens = 0;
+	inode->silly_dir = NULL;
+	inode->silly_name = NULL;
+	inode->i_gone = 0;
 	inode->ino = 0;
 	inode->i_blocks = 0;
 	inode->i_nlink = 1;

@@ -11,6 +11,7 @@
 void hsx_fuse_release (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
 	struct hsfs_super *sb = fuse_req_userdata(req);
+	struct hsfs_inode *inode;
 
 	DEBUG_IN ("ino (%lu) , fi->flags:%d",ino, fi->flags);
 	if (HSFS_HAS_NOP(sb, release)) {
@@ -18,6 +19,8 @@ void hsx_fuse_release (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi
 	} else if (fi->fh != 0){
 		free ((void *)fi->fh);
 	}
+	if ((inode = hsfs_ilookup(sb, ino)))
+		hsx_silly_release(inode);
 	fuse_reply_err(req, 0);
 	DEBUG_OUT(" fi->flags:%d",fi->flags);
 }

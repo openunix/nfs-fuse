@@ -173,6 +173,7 @@ int h4_reclaim(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 /* Did the last request of this thread fail because the server no longer knows
  * our client ID or stateids?  Then the open state has to be recovered. */
 int h4_state_lost(void);
+int h4_state_old(void);
 
 /* PUTFH, CLOSE.  A stateid of an older generation is already gone: success. */
 int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,

@@ -570,6 +570,15 @@ struct h4_file {
 static struct h4_ostate *ostates;
 static pthread_mutex_t ostate_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/*
+ * All opens of a file share one stateid on the server, and the last CLOSE
+ * ends it.  An OPEN that the server executes between our decision to close
+ * and the CLOSE itself would get its stateid killed (BAD_STATEID on every
+ * later read and write).  So an OPEN (up to the record of its result) and a
+ * CLOSE (from the last reference to the reply) exclude each other.
+ */
+static pthread_mutex_t open_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
+
 /* Attach a new open of the file @fh/@fhlen, whose OPEN returned @res. */
 static struct h4_file *file_new(const struct nfs_fh *fh,
 				const struct h4_open_res *r, uint32_t access)
@@ -748,6 +757,14 @@ static int state_lost_retry(struct h4_file *f, const struct h4_stateid *used)
 	if (!os || !used || !h4_state_lost())
 		return 0;
 	pthread_mutex_lock(&ostate_lock);
+	if (h4_state_old() &&
+	    memcmp(&os->sid, used, sizeof(*used))) {
+		/* An OPEN of the same file (by another process) made the
+		 * stateid newer since we copied it: nothing is lost, use the
+		 * new one. */
+		pthread_mutex_unlock(&ostate_lock);
+		return 1;
+	}
 	if (!memcmp(os->sid.other, used->other, sizeof(used->other)))
 		os->gen = h4_client_gen() - 1;
 	pthread_mutex_unlock(&ostate_lock);
@@ -878,9 +895,11 @@ static void ostate_put(struct nfs_context *nfs, struct h4_ostate *os)
 	uint8_t fh[128];
 	uint32_t fhlen, gen;
 
+	pthread_mutex_lock(&open_lock);
 	pthread_mutex_lock(&ostate_lock);
 	if (--os->refs > 0) {
 		pthread_mutex_unlock(&ostate_lock);
+		pthread_mutex_unlock(&open_lock);
 		return;
 	}
 	for (pp = &ostates; *pp != os; pp = &(*pp)->next)
@@ -896,6 +915,7 @@ static void ostate_put(struct nfs_context *nfs, struct h4_ostate *os)
 	pthread_mutex_destroy(&os->rlock);
 	free(os);
 	h4_close(nfs, fh, fhlen, &sid, gen);
+	pthread_mutex_unlock(&open_lock);
 }
 
 /* The open-state record of the file @inode, with a reference, or NULL when
@@ -1020,7 +1040,7 @@ static int open_truncate(struct hsfs_inode *inode, struct h4_file *f, int flags)
 	return 0;
 }
 
-static int hsi_nfs4_open(struct hsfs_inode *inode, int flags, uint64_t *fhp)
+static int do_open(struct hsfs_inode *inode, int flags, uint64_t *fhp)
 {
 	struct hsfs_super *sb = inode->sb;
 	uint32_t access = access_of(flags);
@@ -1079,6 +1099,16 @@ anonymous:
 	}
 	*fhp = (uint64_t)(uintptr_t)f;
 	return 0;
+}
+
+static int hsi_nfs4_open(struct hsfs_inode *inode, int flags, uint64_t *fhp)
+{
+	int err;
+
+	pthread_mutex_lock(&open_lock);
+	err = do_open(inode, flags, fhp);
+	pthread_mutex_unlock(&open_lock);
+	return err;
 }
 
 static void hsi_nfs4_release(struct hsfs_inode *inode, uint64_t fh)
@@ -1438,7 +1468,7 @@ static int hsi_nfs4_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr,
 }
 
 /* Create (and open) a regular file with OPEN(CREATE). */
-static int hsi_nfs4_create_open(struct hsfs_inode *parent,
+static int do_create_open(struct hsfs_inode *parent,
 				struct hsfs_inode **new, const char *name,
 				mode_t mode, int flags, uint64_t *fhp)
 {
@@ -1482,6 +1512,18 @@ static int hsi_nfs4_create_open(struct hsfs_inode *parent,
 	note_name(*new, parent, name);
 	*fhp = (uint64_t)(uintptr_t)f;
 	return 0;
+}
+
+static int hsi_nfs4_create_open(struct hsfs_inode *parent,
+				struct hsfs_inode **new, const char *name,
+				mode_t mode, int flags, uint64_t *fhp)
+{
+	int err;
+
+	pthread_mutex_lock(&open_lock);
+	err = do_create_open(parent, new, name, mode, flags, fhp);
+	pthread_mutex_unlock(&open_lock);
+	return err;
 }
 
 /* ---- READDIR ----------------------------------------------------------- */
