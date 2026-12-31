@@ -134,12 +134,22 @@ for f in synthetic/sizes/s1048577 synthetic/sizes/sparse; do
 done
 [ $bad = 0 ]; ok $? "120 random-offset reads match"
 
-# whole-tree readers at the same time
-rm -f "$WORK/bad"
+# whole-tree readers at the same time; a reader that disagrees says how
+sums "$EXPORT" code > "$WORK/ref.sum" 2>&1
 for i in 1 2 3 4; do
-	( [ "$(sums "$MNT" code | sha256sum)" = "$(sums "$EXPORT" code | sha256sum)" ] || touch "$WORK/bad" ) &
+	sums "$MNT" code > "$WORK/reader$i.sum" 2> "$WORK/reader$i.err" &
 done
-wait; [ ! -e "$WORK/bad" ];                                            ok $? "4 parallel readers of the code tree agree"
+wait
+bad=0
+for i in 1 2 3 4; do
+	if ! cmp -s "$WORK/ref.sum" "$WORK/reader$i.sum" || [ -s "$WORK/reader$i.err" ]; then
+		bad=1
+		echo "#   reader $i differs:"
+		diff "$WORK/ref.sum" "$WORK/reader$i.sum" | head -n 6 | sed 's/^/#     /'
+		head -n 6 "$WORK/reader$i.err" | sed 's/^/#     stderr: /'
+	fi
+done
+[ $bad = 0 ];                                                          ok $? "4 parallel readers of the code tree agree"
 
 # errors
 $T cat "$MNT/synthetic/names/nonexistent" >/dev/null 2>&1; [ $? = 1 ]; ok $? "missing file in a subdirectory gives ENOENT"
