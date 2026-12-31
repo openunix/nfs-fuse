@@ -1,0 +1,6 @@
+[submodule "contrib/pjdfstest-c"]
+	path = contrib/pjdfstest-c
+	url = https://github.com/pjd/pjdfstest
+[submodule "contrib/pjdfstest-rust"]
+	path = contrib/pjdfstest-rust
+	url = https://github.com/saidsay-so/pjdfstest
