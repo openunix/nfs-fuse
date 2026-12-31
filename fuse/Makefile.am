@@ -3,6 +3,11 @@ AM_CPPFLAGS = $(FUSE_CFLAGS) -I$(top_srcdir)/include -I$(top_srcdir) $(TIRPC_HEA
 AM_CFLAGS = -Wall -Wextra
 
 bin_PROGRAMS = nfs-fuse
+# The FUSE layer only reaches the NFSv3 code through the hsfs_nfs_ops table
+# and the mount entry points, which are referenced by a library that is
+# linked after libhsi_nfs3.a.  Tell the linker they are needed so that their
+# archive members are pulled in regardless of the library order.
+nfs_fuse_LDFLAGS = -Wl,-u,nfs3_do_mount -Wl,-u,nfs3_do_unmount
 nfs_fuse_LDADD = libhsx_fuse.a $(top_builddir)/nfs3/libhsi_nfs3.a \
 	$(top_builddir)/lib/libhsfs.a $(top_builddir)/nfs_common/libhsi_nfsc.a \
 	$(top_builddir)/utils/libmount.a $(top_builddir)/lib/libnfsi.a

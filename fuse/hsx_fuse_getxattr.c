@@ -38,7 +38,7 @@ void hsx_fuse_getxattr(fuse_req_t req, fuse_ino_t ino, const char *name, size_t 
 		mask |= NA_DFACLCNT | NA_DFACL;
 	}
 	
-	if ((err=hsi_nfs3_getxattr(hsfs_node,mask,&acl,type)))
+	if ((err=HSFS_NOP(hsfs_node->sb, getxattr, hsfs_node,mask,&acl,type)))
 	{
 		goto out ;
 	}

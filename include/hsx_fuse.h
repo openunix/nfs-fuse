@@ -9,6 +9,7 @@
 #include <fuse_lowlevel.h>
 #include <sys/stat.h>
 #include <hsfs.h>
+#include <hsfs_nfs_ops.h>
 
 extern void hsx_fuse_init(void *data, struct fuse_conn_info *conn);
 

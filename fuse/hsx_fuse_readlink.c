@@ -29,7 +29,7 @@ void hsx_fuse_readlink(fuse_req_t req, fuse_ino_t ino)
 		err = ENOENT;
 		goto out;
 	}
-	st = hsi_nfs3_readlink(hi,&link);
+	st = HSFS_NOP(hi->sb, readlink, hi,&link);
 	if(st != 0){
 		err = st;
 		goto out;

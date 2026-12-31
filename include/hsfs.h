@@ -171,6 +171,7 @@ struct  hsfs_table
 #define HSFS_ID_HASH_SIZE (1 << HSFS_ID_HASH_BITS)
 
 struct nfs_fattr;
+struct hsfs_nfs_ops;
 struct hsfs_super_ops
 {
 	struct hsfs_inode *(*alloc_inode)(struct hsfs_super *sb);
@@ -184,6 +185,8 @@ struct hsfs_super
 	DECLARE_HASHTABLE(fh_table, HSFS_FH_HASH_BITS); /* For HSFS iget5 */
 	DECLARE_HASHTABLE(id_table, HSFS_ID_HASH_BITS);	/* For HSFS iget/ilookup */
 	struct hsfs_super_ops *sop;
+	/* NFS protocol implementation, selected at mount time */
+	const struct hsfs_nfs_ops *nops;
 	unsigned int version;
 	void *private;
 
@@ -240,6 +243,7 @@ struct hsfs_super
 
 struct hsfs_rw_info {
   struct hsfs_inode	*inode;
+  uint64_t		fh;//FUSE file handle (fi->fh) of the open file, if any
   size_t	  	rw_size;//read or write size
   off_t			rw_off;//read or write offset
   size_t		ret_count;//result of operate

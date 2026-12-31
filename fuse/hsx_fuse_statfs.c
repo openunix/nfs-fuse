@@ -16,7 +16,7 @@ void hsx_fuse_statfs(fuse_req_t req, fuse_ino_t ino __attribute__((unused)))
 
 	root = super->root;
 	sp = root->sb;
-	err = hsi_nfs3_statfs(root);
+	err = HSFS_NOP(root->sb, statfs, root);
 	if (err){
 		fuse_reply_err (req, err);
 		goto out;

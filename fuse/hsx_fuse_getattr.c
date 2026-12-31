@@ -26,7 +26,7 @@ void hsx_fuse_getattr(fuse_req_t req, fuse_ino_t ino,
 		goto out;
 	}
 	memset(&st, 0, sizeof(st));
-	err = hsi_nfs3_getattr(inode, &st);
+	err = HSFS_NOP(inode->sb, getattr, inode, &st);
 	if(err)
 		goto out;
  out:

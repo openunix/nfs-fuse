@@ -3,6 +3,7 @@ noinst_HEADERS = \
     conn.h  \
     fstab.h  \
     hsfs.h  \
+    hsfs_nfs_ops.h  \
     hsi_nfs3.h  \
     hsx_fuse.h  \
     log.h  \

@@ -69,7 +69,7 @@ void hsx_fuse_readdir_plus(fuse_req_t req, fuse_ino_t ino, size_t size, off_t of
 	parent = hsfs_ilookup(sb, ino);
 	FUSE_ASSERT(parent != NULL);
 
-	err = hsi_nfs3_readdir_plus(parent, size, off, &ctx, size);
+	err = HSFS_NOP(parent->sb, readdir_plus, parent, size, off, &ctx, size);
 	if(err)
 		goto out1;
 	saved_ctx = ctx;
@@ -130,7 +130,7 @@ void hsx_fuse_readdir(fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 	parent = hsfs_ilookup(sb, ino);
 	FUSE_ASSERT(parent != NULL);
 
-	err = hsi_nfs3_readdir(parent, size, off, &ctx);
+	err = HSFS_NOP(parent->sb, readdir, parent, size, off, &ctx);
 	if(err)
 		goto out1;
 	saved_ctx = ctx;

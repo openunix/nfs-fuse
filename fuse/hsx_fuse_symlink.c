@@ -36,7 +36,7 @@ void hsx_fuse_symlink(fuse_req_t req, const char *link,
 		goto out;
 	}
 
-	err = hsi_nfs3_symlink(nfs_parent, &new, link, name);
+	err = HSFS_NOP(nfs_parent->sb, symlink, nfs_parent, &new, link, name);
 	if(err != 0)
 		goto out;
 

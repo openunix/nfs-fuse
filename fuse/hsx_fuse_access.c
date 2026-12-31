@@ -48,7 +48,7 @@ void hsx_fuse_access(fuse_req_t req, fuse_ino_t ino, int mask)
 		}
 	}
 
-	err = hsi_nfs3_access(hi, mode);
+	err = HSFS_NOP(hi->sb, access, hi, mode);
 	
 	fuse_reply_err(req, err);
 	

@@ -27,7 +27,7 @@ hsx_fuse_link(fuse_req_t req, fuse_ino_t ino, fuse_ino_t newparent,
 		goto out;
 	}
 
-	err= hsi_nfs3_link(inop, parent, newname);
+	err= HSFS_NOP(inop->sb, link, inop, parent, newname);
 
 	if(!err){
 		e=(struct fuse_entry_param *)malloc(sizeof(struct 

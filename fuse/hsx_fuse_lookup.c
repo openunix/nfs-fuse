@@ -19,7 +19,7 @@ void  hsx_fuse_lookup(fuse_req_t req, fuse_ino_t ino, const char *name)
 		goto out;
 	}
 
-	err = hsi_nfs3_lookup(parent,&child,name);
+	err = HSFS_NOP(parent->sb, lookup, parent,&child,name);
 
 	if (err)
 		goto out;

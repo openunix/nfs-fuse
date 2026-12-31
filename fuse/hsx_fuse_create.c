@@ -48,7 +48,7 @@ void hsx_fuse_create(fuse_req_t req, fuse_ino_t parent, const char *name,
 		mymode |= 0x0;
 	}
 
-	err = hsi_nfs3_create(hi, &newhi, name, mymode);
+	err = HSFS_NOP(hi->sb, create, hi, &newhi, name, mymode);
 	if (err) {
 		fuse_reply_err(req, err);
 		goto out;

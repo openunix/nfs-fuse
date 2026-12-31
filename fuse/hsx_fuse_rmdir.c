@@ -19,7 +19,7 @@ void hsx_fuse_rmdir(fuse_req_t req, fuse_ino_t parent, const char *name)
 		return;
 	}
 	
-	err = hsi_nfs3_rmdir(hi_parent, dirname);
+	err = HSFS_NOP(hi_parent->sb, rmdir, hi_parent, dirname);
 	fuse_reply_err(req, err);
 	DEBUG_OUT(" out, errno: %d.", err);
 	return;

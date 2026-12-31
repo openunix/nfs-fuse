@@ -7,10 +7,14 @@
 #include "hsi_nfs3.h"
 #include "log.h"
 
-void hsx_fuse_release (fuse_req_t req, fuse_ino_t ino _U_, struct fuse_file_info *fi)
+void hsx_fuse_release (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi)
 {
+	struct hsfs_super *sb = fuse_req_userdata(req);
+
 	DEBUG_IN ("ino (%lu) , fi->flags:%d",ino, fi->flags);
-	if (fi->fh != 0){
+	if (HSFS_HAS_NOP(sb, release)) {
+		sb->nops->release(hsfs_ilookup(sb, ino), fi->fh);
+	} else if (fi->fh != 0){
 		free ((void *)fi->fh);
 	}
 	fuse_reply_err(req, 0);

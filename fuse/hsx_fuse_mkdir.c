@@ -31,7 +31,7 @@ void hsx_fuse_mkdir(fuse_req_t req, fuse_ino_t parent, const char *name,
 	}
 
 	
-	err = hsi_nfs3_mkdir(hi_parent, &new, dirname, mode);
+	err = HSFS_NOP(hi_parent->sb, mkdir, hi_parent, &new, dirname, mode);
 	if(0 != err ) {
 		fuse_reply_err(req, err);
 		goto out;

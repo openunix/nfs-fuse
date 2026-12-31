@@ -21,7 +21,7 @@ hsx_fuse_mknod(fuse_req_t req, fuse_ino_t parent, const char *name,
 		goto out;	
 	}
 	struct hsfs_inode *newinode=NULL;
-	err=hsi_nfs3_mknod(parentp,&newinode,name,mode,rdev);
+	err=HSFS_NOP(parentp->sb, mknod, parentp,&newinode,name,mode,rdev);
 
 	if (err)
 		goto out;

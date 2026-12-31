@@ -5,7 +5,7 @@
 #include "hsi_nfs3.h"
 
 void hsx_fuse_read (fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
-		    struct fuse_file_info *fi __attribute__((unused)))
+		    struct fuse_file_info *fi)
 {
 	struct hsfs_rw_info rinfo;
 	struct hsfs_super * sb = (struct hsfs_super *)fuse_req_userdata(req);
@@ -22,6 +22,7 @@ void hsx_fuse_read (fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 	}
 	
 	memset(&rinfo, 0, sizeof(struct hsfs_rw_info));
+	rinfo.fh = fi ? fi->fh : 0;
 	if(NULL == (rinfo.inode = hsfs_ilookup(sb, ino))){
 		err = ENOENT;
 		fuse_reply_err(req, err);
@@ -35,7 +36,7 @@ void hsx_fuse_read (fuse_req_t req, fuse_ino_t ino, size_t size, off_t off,
 		rinfo.rw_off  = off + cnt;
 		rinfo.data.data_val = buf + cnt;
 		rinfo.data.data_len = tmp_size;
-		err = hsi_nfs3_read(&rinfo);
+		err = HSFS_NOP(rinfo.inode->sb, read, &rinfo);
 		
 		if(err){
 			fuse_reply_err(req, err);

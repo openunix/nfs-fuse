@@ -554,6 +554,7 @@ static int hsi_fill_super(struct hsfs_super *super, nfs_fh3 *fh)
 		goto out;
 
 	super->sop = &hsi_nfs_sop;
+	super->nops = &hsi_nfs3_ops;
 	super->curr_id = 0;
 	nfs_init_fattr(&fattr);
 

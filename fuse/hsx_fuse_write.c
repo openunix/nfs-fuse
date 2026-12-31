@@ -22,6 +22,7 @@ void hsx_fuse_write(fuse_req_t req, fuse_ino_t ino, const char *buf,
 	}
 	
 	memset(&winfo, 0, sizeof(struct hsfs_rw_info));
+	winfo.fh = fi->fh;
 	if(fi->direct_io)
 		winfo.stable = HSFS_FILE_SYNC;
 	else
@@ -40,7 +41,7 @@ void hsx_fuse_write(fuse_req_t req, fuse_ino_t ino, const char *buf,
 		memcpy(buffer, buf + cnt, tmp_size);
 		winfo.data.data_len = tmp_size;
 		winfo.data.data_val = buffer;
-		err = hsi_nfs3_write(&winfo);
+		err = HSFS_NOP(winfo.inode->sb, write, &winfo);
 		
 		if(err){
 			fuse_reply_err(req, err);

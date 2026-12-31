@@ -29,7 +29,7 @@ void hsx_fuse_setxattr(fuse_req_t req, fuse_ino_t ino, const char *name, const
 	else
 		goto out;
 	
-	err = hsi_nfs3_setxattr(hi, value, type, size);
+	err = HSFS_NOP(hi->sb, setxattr, hi, value, type, size);
 	fuse_reply_err(req, err);
 
 out:
