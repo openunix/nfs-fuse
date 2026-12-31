@@ -257,22 +257,27 @@ static int encode_sattr(struct h4_sattr *sa, const struct hsfs_iattr *at)
 
 /* CREATE only needs the mode */
 /* New objects belong to the user who asked for them, not to the single
- * credential all our requests are sent with. */
-static void caller_owner(struct hsfs_iattr *at)
+ * credential all our requests are sent with.  In a directory with the setgid
+ * bit the group is the directory's: leave it to the server then. */
+static void caller_owner(struct hsfs_iattr *at, const struct hsfs_inode *parent)
 {
-	at->valid |= HSFS_ATTR_UID | HSFS_ATTR_GID;
+	at->valid |= HSFS_ATTR_UID;
 	at->uid = hsfs_caller.uid;
-	at->gid = hsfs_caller.gid;
+	if (!(parent->i_mode & S_ISGID)) {
+		at->valid |= HSFS_ATTR_GID;
+		at->gid = hsfs_caller.gid;
+	}
 }
 
-static int encode_mode(struct h4_sattr *sa, mode_t mode)
+static int encode_mode(struct h4_sattr *sa, mode_t mode,
+		       const struct hsfs_inode *parent)
 {
 	struct hsfs_iattr at;
 
 	memset(&at, 0, sizeof(at));
 	at.valid = HSFS_ATTR_MODE;
 	at.mode = mode;
-	caller_owner(&at);
+	caller_owner(&at, parent);
 	return encode_sattr(sa, &at);
 }
 
@@ -1262,7 +1267,7 @@ static int do_create(struct hsfs_inode *parent, struct hsfs_inode **new,
 	int err;
 
 	*new = NULL;
-	err = encode_mode(&sa, mode);
+	err = encode_mode(&sa, mode, parent);
 	if (err)
 		return err;
 	err = h4_create(NFS4_NFS(parent->sb), FHARGS(parent), type, name,
@@ -1288,7 +1293,7 @@ static int hsi_nfs4_symlink(struct hsfs_inode *parent, struct hsfs_inode **new,
 	int err;
 
 	*new = NULL;
-	err = encode_mode(&sa, 0777);	/* the mode of a symlink is not used */
+	err = encode_mode(&sa, 0777, parent);	/* the mode of a symlink is not used */
 	if (err)
 		return err;
 	err = h4_create(NFS4_NFS(parent->sb), FHARGS(parent), NF4LNK, name,
@@ -1448,7 +1453,7 @@ static int hsi_nfs4_create_open(struct hsfs_inode *parent,
 	memset(&at, 0, sizeof(at));
 	at.valid = HSFS_ATTR_MODE;
 	at.mode = mode & 07777;
-	caller_owner(&at);
+	caller_owner(&at, parent);
 	if ((flags & O_TRUNC) && !(flags & O_EXCL)) {
 		at.valid |= HSFS_ATTR_SIZE;	/* UNCHECKED: truncate if it exists */
 		at.size = 0;
