@@ -141,8 +141,10 @@ static inline int NFS_STALE(const struct hsfs_inode *inode)
  */
 static inline off_t nfs_size_to_off_t(uint64_t size)
 {
-	if (size > (__u64) LLONG_MAX - 1)
-		return LLONG_MAX - 1;
+	/* LLONG_MAX is a valid size (the kernel NFS client keeps it below
+	 * that, because it uses -1 and LLONG_MAX as offsets of its own). */
+	if (size > (__u64) LLONG_MAX)
+		return LLONG_MAX;
 	return (off_t) size;
 }
 
