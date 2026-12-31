@@ -506,7 +506,7 @@ The libnfs request buffer must be sized for the payload (`alloc_hint`), or
 writes over about 3.5 KB fail. Since every write is stable, `fsync` has nothing
 to do and returns 0 (NFSv3 still has no `fsync`: `ENOSYS`).
 
-**Limits.** All COMPOUNDs still go through one lock; no restart recovery (W4);
+**Limits.** All COMPOUNDs still go through one lock;
 no `OPEN_DOWNGRADE` (a file stays open read-write once opened that way); the
 NFSv3 `COMMIT`/`flush` problems are untouched.
 
@@ -540,5 +540,51 @@ return a different verifier (as after a restart). `t0020` uses it, and the
 counters in `/proc/net/rpc/nfsd` (`proc4ops`: operation 5 is `COMMIT`, 38 is
 `WRITE`) to see how many calls the server got.
 
-**Limits.** A real server restart still breaks the open files (W4); NFSv3 is
-untouched. `.flush` is only implemented for NFSv4.
+**Limits.** NFSv3 is untouched. `.flush` is only implemented for NFSv4.
+
+## 13. W4 as built: recovery after a server restart
+
+What a restart (or an expired lease) takes away: the connection, the client ID
+and with it every stateid. What we do, in the order it happens:
+
+* **Connection.** When the socket is dead (`rpc_service` fails) the transport
+  disconnects and connects again to the mount's server (up to 60 s, the server
+  may need a moment), then sends the request again. Only requests that are safe
+  to resend are resent; an `OPEN` or `CLOSE` carries a sequence number, so it
+  is not: it fails with an unknown outcome and the open-owner is replaced
+  (section 6).
+* **Waiting for the grace period.** `NFS4ERR_GRACE` is retried for up to 150 s
+  (it used to be 6 s) and `NFS4ERR_DELAY` for 6 s; the RPC lock and the state
+  lock are released while waiting, so other requests, reclaims among them, go
+  through. A request that carries a stateid from an `OPEN` and gets `GRACE`
+  is not waited for: the server in its grace period says so for a stateid from
+  before its restart, and the right answer is to reclaim.
+* **State lost.** `STALE_CLIENTID`, `EXPIRED`, `STALE_STATEID`, `BAD_STATEID`
+  and `OLD_STATEID` (and the case above) make `h4_state_lost()` true for the
+  thread. `READ`, `WRITE` and the `SETATTR` of an `O_TRUNC` open then mark the
+  file's open-state record stale and ask `file_sid()` again; that calls
+  `os_recover()` (one thread, the others wait on the record's lock) and the
+  request is repeated, at most 3 times. The record is also found stale when the
+  client ID was replaced by the lease thread or another file's recovery (the
+  client generation changed).
+* **Recovery of one file.** `h4_reclaim()`: a new client ID if needed
+  (`SETCLIENTID`, with the **same** client-id string as before, which is what
+  lets a restarted server match us to the clients it knew), then `OPEN` with
+  `CLAIM_PREVIOUS` and the access modes of all opens of the file. A server that
+  does not allow it (`NO_GRACE`, `RECLAIM_BAD`, the grace period is over, it
+  never knew us) gives `ENOTRECOVERABLE`, and the file is opened by the name it
+  was last seen under (`reopen_by_name()`, which checks it got the same file
+  handle). If the name is gone or belongs to another file the record goes to
+  `anon`: I/O continues with the anonymous stateid, as for a file without open
+  state.
+* **Unstable writes** need nothing extra: the verifier check of W3 notices the
+  restart and resends from the in-memory list with the anonymous stateid.
+
+**Not done.** Recovery is lazy, on the next request of an open file; an idle
+file is not reclaimed in the grace period, it is opened by name later. Locks
+are not recovered (there is no byte-range locking yet). No `OPEN_DOWNGRADE`.
+
+**Test.** `t0022-nfs4-restart.sh` stops nfsd, sets lease and grace time to 15 s
+(`/proc/fs/nfsd/nfsv4leasetime`, `nfsv4gracetime`), starts it, and restarts it
+three times with files open: I/O inside the grace period, after it, and on a
+file renamed in between. It puts the original times back at the end.

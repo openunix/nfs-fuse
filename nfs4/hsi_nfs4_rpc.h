@@ -162,6 +162,18 @@ int h4_open(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
 	    const struct h4_sattr *sa, const uint32_t bm[2],
 	    struct h4_open_res *res);
 
+/*
+ * Open state again for @fh, after the server forgot it (restart, expired
+ * lease): OPEN with CLAIM_PREVIOUS, preceded by a new client ID if needed.
+ * ENOTRECOVERABLE: the server refused the reclaim, open the file by name.
+ */
+int h4_reclaim(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	       uint32_t access, struct h4_open_res *res);
+
+/* Did the last request of this thread fail because the server no longer knows
+ * our client ID or stateids?  Then the open state has to be recovered. */
+int h4_state_lost(void);
+
 /* PUTFH, CLOSE.  A stateid of an older generation is already gone: success. */
 int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	     const struct h4_stateid *sid, uint32_t gen);

@@ -29,6 +29,9 @@ extern const struct hsfs_nfs_ops hsi_nfs4_ops;
  *
  * @return 0 or a positive errno
  */
+/* The server to reconnect to when the connection drops. */
+void h4_set_server(const char *host);
+
 int hsi_nfs4_fill_super(struct hsfs_super *sb, struct nfs_context *nfs,
 			const struct nfs_fh *rootfh, uint64_t readmax,
 			uint64_t writemax);
