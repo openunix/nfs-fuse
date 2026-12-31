@@ -1,31 +1,37 @@
 nfs-fuse NEWS -- release notes, newest first.
 
-Unreleased
+0.3.5 (2026-12-31)
+  NFSv3 and NFSv4.0
+  * A file that is removed, or overwritten by rename, while it is still open
+    stays usable until the last close (silly rename to .nfsXXXX); it reports a
+    link count of 0 meanwhile.  An open directory that is removed reports a
+    link count of 0 (xfstests generic/035).
+  * File handles work while the file system stays mounted (name_to_handle_at,
+    open_by_handle_at; generic/426, 467), also over NFSv3, where the lookup of
+    "." in a file failed.  Handles do not survive an unmount: a FUSE node ID
+    cannot carry an NFS file handle (generic/477).
+  NFSv4.0
+  * Fixed EIO and endless recovery on a file that one process keeps open while
+    others open and close it: the CLOSE of the last other open could kill the
+    shared stateid (generic/095, generic/451).  OLD_STATEID is now answered by
+    using the newer stateid, not by recovery.
   Build
   * The private copy of libnfs (about 8800 lines) is gone.  The NFSv4 mount is
     done with public API calls, so any libnfs 5.0.2 or later works, such as the
     libnfs-dev of Ubuntu and Debian; 5.0.3 is no longer required.  CI builds
     with both.
-  * File handles work within one mount (name_to_handle_at, open_by_handle_at;
-    xfstests generic/426, 467), also for NFSv3, where the lookup of "." in a
-    file failed.  Handles do not survive an unmount: a FUSE node ID cannot
-    carry an NFS file handle (generic/477).
   Tests
-  * t0023 can run any xfstests (XFSTESTS_ARGS="-g quick", also over NFSv3 with
-    NFS_FUSE_TEST_NFSVERS=3); tests/xfstests.expected-failures lists the ones
-    that fail for reasons that are not bugs.
-  * Files removed or overwritten by rename while still open stay usable (silly
-    rename to .nfsXXXX, removed at the last close), for NFSv3 and NFSv4
-    (xfstests generic/035).  An open directory that is removed reports a link
-    count of 0.
-  NFSv4.0
-  * Fixed EIO and endless recovery on a file that one process keeps open while
-    others open and close it: the CLOSE of the last other open could kill the
-    shared stateid (xfstests generic/095 and generic/451).  OLD_STATEID is
-    now answered by using the newer stateid, not by recovery.
-  Tests
-  * make check: t0023 (xfstests, if contrib/xfstests is checked out), t0024
-    (silly rename, NFSv4 and NFSv3), t0025 (open/close race).
+  * xfstests (contrib/xfstests, a git submodule) run from make check: t0023
+    runs 81 generic tests that pass.  XFSTESTS_ARGS="-g quick" runs the whole
+    group, also over NFSv3 with NFS_FUSE_TEST_NFSVERS=3;
+    tests/xfstests.expected-failures lists the ones that fail for reasons that
+    are not bugs (access time is the server's, block devices, nodev, ...).
+    Last full run over NFSv4.0 (before the file handles): 114 pass, 11 fail,
+    504 not run (features that need NFSv4.1/4.2, issue #37); 426 and 467 pass
+    since, the other failures are the ones on that list.
+  * t0024 (silly rename, NFSv4 and NFSv3) and t0025 (open/close race).
+  * Fixed in generic/525 (file size 2^63-1) and generic/696 (group of a file
+    created in a setgid directory).
 
 0.3.4 (2026-12-31)
   NFSv4.0
