@@ -3,7 +3,7 @@ nfs-fuse NEWS -- release notes, newest first.
 Unreleased
   * NFSv4.0 client: read-write, with open state, locking-free create/write,
     hard links, symlinks, special files, setattr, xattr (ACL only), lease
-    renewal. FILE_SYNC writes; UNSTABLE writes and COMMIT are not done yet.
+    renewal. UNSTABLE writes with COMMIT at fsync/close and verifier resend.
   * Tested with the C and Rust pjdfstest (make check, with the submodules in
     contrib/ checked out).
   * "mount -t nfs-fuse" works: "make install" links sbin/mount.nfs-fuse.

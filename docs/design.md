@@ -35,11 +35,11 @@ Contents
 |---|---|---|
 | Lookup, getattr, readdir(plus), readlink, statfs | yes | yes |
 | Create, mkdir, mknod, symlink, link, unlink, rmdir, rename | yes | yes |
-| Read, write | yes (see limitations) | yes, `FILE_SYNC` writes |
+| Read, write | yes (see limitations) | yes, `UNSTABLE` writes with `COMMIT` |
 | setattr (mode, owner, size, times) | yes (`touch -d` is wrong) | yes |
 | ACLs | yes (NFS_ACL side protocol) | no |
 | Open state, lease, client ID | not needed | yes |
-| `UNSTABLE` writes and `COMMIT` | no | no (milestone W3) |
+| `UNSTABLE` writes and `COMMIT` | no | yes (milestone W3) |
 | Recovery after a server restart | not needed | no (milestone W4) |
 | Locking, delegations, Kerberos | no | no |
 
@@ -259,7 +259,9 @@ and no `fsync`/`flush` (writes may be `UNSTABLE` without a later `COMMIT`).
 * **Names.** FUSE `open` has no name, but NFSv4 `OPEN` needs one, so inodes
   remember the parent handle and name seen at lookup/readdir/create; `open`
   verifies with `GETFH` and falls back to the anonymous stateid.
-* **Writes** are `FILE_SYNC`, so `fsync` is a no-op; **O_TRUNC** is done in `open`.
+* **Writes** are `UNSTABLE`; they are kept until `fsync`, `close` (FUSE `flush`), a
+  size change or the last release `COMMIT`s them, and sent again if the server's
+  write verifier changed (section W3 of `nfs4-design.md`). **O_TRUNC** is done in `open`.
 
 ## 10. Identity, permissions and caching
 
@@ -354,8 +356,6 @@ the daemon.
 
 ## 15. Known limitations and roadmap
 
-* **NFSv4 W3**: `UNSTABLE` writes with `COMMIT` and verifier resend (today every
-  write is `FILE_SYNC`, which is correct but slower).
 * **NFSv4 W4**: recovery after a server restart or lease expiry (today files
   opened before it fail with `EIO`).
 * **NFSv3**: root listing bug, `touch -d` (an explicit time is treated as "now"),

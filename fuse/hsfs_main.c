@@ -95,6 +95,7 @@ static struct fuse_lowlevel_ops hsfs_oper = {
 	.open = hsx_fuse_open,
 	.release = hsx_fuse_release,
 	.fsync = hsx_fuse_fsync,
+	.flush = hsx_fuse_flush,
 	.read = hsx_fuse_read,
 	.write = hsx_fuse_write,
 	.setattr = hsx_fuse_setattr,

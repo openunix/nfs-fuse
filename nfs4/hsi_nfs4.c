@@ -519,6 +519,13 @@ static int hsi_nfs4_access(struct hsfs_inode *inode, int mask)
  * OLD_STATEID to an older seqid, so the opens of a file share one record that
  * always holds the newest stateid.  The file is CLOSEd with the last release.
  */
+struct h4_wext {
+	struct h4_wext *next;
+	uint64_t off;
+	uint32_t len;
+	char data[];
+};
+
 struct h4_ostate {
 	struct h4_ostate *next;
 	uint8_t fh[128];
@@ -526,6 +533,17 @@ struct h4_ostate {
 	struct h4_stateid sid;
 	uint32_t gen;		/* client generation the stateid belongs to */
 	int refs;
+
+	/*
+	 * UNSTABLE writes the server has not committed yet (milestone W3).
+	 * They are kept until a COMMIT returns the verifier that the WRITEs
+	 * returned; if it differs the server restarted and may have lost them,
+	 * and they are sent again.  All of it is under wlock.
+	 */
+	pthread_mutex_t wlock;
+	struct h4_wext *wext, **wtail;
+	size_t wbytes;
+	uint8_t wverf[H4_VERF_SIZE];	/* valid while wext != NULL */
 };
 
 /* What fi->fh points to for a file opened through hsi_nfs4_open() / create. */
@@ -561,6 +579,8 @@ static struct h4_file *file_new(const struct nfs_fh *fh,
 			free(f);
 			return NULL;
 		}
+		pthread_mutex_init(&os->wlock, NULL);
+		os->wtail = &os->wext;
 		memcpy(os->fh, fh->data, fh->size);
 		os->fhlen = fh->size;
 		os->gen = r->gen;
@@ -666,6 +686,111 @@ static struct h4_file *file_anon(uint32_t access)
 	return f;
 }
 
+/* ---- unstable writes -------------------------------------------------------- */
+
+/* Commit when this much is waiting for a COMMIT: bounds the memory held. */
+#define H4_WLOG_MAX (4u << 20)
+
+static void wlog_clear(struct h4_ostate *os)
+{
+	while (os->wext) {
+		struct h4_wext *e = os->wext;
+
+		os->wext = e->next;
+		free(e);
+	}
+	os->wtail = &os->wext;
+	os->wbytes = 0;
+}
+
+/* Send everything in the log again, stable.  The stateid of the open may be
+ * gone if the server restarted, so the anonymous stateid is used.  wlock is
+ * held. */
+static int wlog_resend(struct hsfs_super *sb, struct h4_ostate *os)
+{
+	struct h4_wext *e;
+
+	for (e = os->wext; e; e = e->next) {
+		uint64_t off = e->off;
+		const char *p = e->data;
+		uint32_t left = e->len;
+
+		while (left) {
+			struct h4_attr post;
+			uint32_t n = 0, len = left < sb->wsize ? left :
+					      (uint32_t)sb->wsize;
+			int committed, err;
+
+			err = h4_write(NFS4_NFS(sb), os->fh, os->fhlen, NULL, off,
+				       p, len, H4_FILE_SYNC, bm_attr, &n,
+				       &committed, NULL, &post);
+			if (err)
+				return err;
+			h4_attr_free(&post);
+			if (n == 0)
+				return EIO;
+			off += n;
+			p += n;
+			left -= n;
+		}
+	}
+	wlog_clear(os);
+	return 0;
+}
+
+/*
+ * Test hook: NFS_FUSE_TEST_FLIP_VERIFIER=n makes the first n COMMITs look as
+ * if the server had restarted, to exercise the resend (see t0020).
+ */
+static int flip_verifier(uint8_t *verf)
+{
+	static int left = -1;
+
+	if (left < 0) {
+		const char *e = getenv("NFS_FUSE_TEST_FLIP_VERIFIER");
+
+		left = e ? atoi(e) : 0;
+	}
+	if (left > 0) {
+		left--;
+		verf[0] ^= 0xff;
+		return 1;
+	}
+	return 0;
+}
+
+/* COMMIT what is in the log; if the server's verifier changed, resend it.
+ * wlock is held. */
+static int wlog_commit(struct hsfs_super *sb, struct h4_ostate *os)
+{
+	uint8_t verf[H4_VERF_SIZE];
+	int err;
+
+	if (!os->wext)
+		return 0;
+	err = h4_commit(NFS4_NFS(sb), os->fh, os->fhlen, verf);
+	if (err)
+		return err;
+	flip_verifier(verf);
+	if (!memcmp(verf, os->wverf, sizeof(verf))) {
+		wlog_clear(os);
+		return 0;
+	}
+	return wlog_resend(sb, os);
+}
+
+static int os_commit(struct hsfs_super *sb, struct h4_ostate *os)
+{
+	int err;
+
+	if (!os)
+		return 0;
+	pthread_mutex_lock(&os->wlock);
+	err = wlog_commit(sb, os);
+	pthread_mutex_unlock(&os->wlock);
+	return err;
+}
+
 static void hsi_nfs4_release(struct hsfs_inode *inode, uint64_t fh);
 
 /* Drop one reference to @os; the last one closes the file on the server. */
@@ -689,8 +814,41 @@ static void ostate_put(struct nfs_context *nfs, struct h4_ostate *os)
 	fhlen = os->fhlen;
 	memcpy(fh, os->fh, fhlen);
 	pthread_mutex_unlock(&ostate_lock);
+	wlog_clear(os);
+	pthread_mutex_destroy(&os->wlock);
 	free(os);
 	h4_close(nfs, fh, fhlen, &sid, gen);
+}
+
+/* The open-state record of the file @inode, with a reference, or NULL when
+ * the file is not open. */
+static struct h4_ostate *ostate_of_inode(struct hsfs_inode *inode)
+{
+	const struct nfs_fh *fh = NFS_FH(inode);
+	struct h4_ostate *os;
+
+	pthread_mutex_lock(&ostate_lock);
+	for (os = ostates; os; os = os->next)
+		if (os->fhlen == fh->size && !memcmp(os->fh, fh->data, fh->size)) {
+			os->refs++;
+			break;
+		}
+	pthread_mutex_unlock(&ostate_lock);
+	return os;
+}
+
+/* Make the unstable writes of @inode stable (before its size changes, so that
+ * a resend cannot bring back data that was cut off). */
+static int inode_commit(struct hsfs_inode *inode)
+{
+	struct h4_ostate *os = ostate_of_inode(inode);
+	int err;
+
+	if (!os)
+		return 0;
+	err = os_commit(inode->sb, os);
+	ostate_put(NFS4_NFS(inode->sb), os);
+	return err;
 }
 
 /* An OPEN we do not want to keep (it opened some other file than expected). */
@@ -725,6 +883,9 @@ static int open_truncate(struct hsfs_inode *inode, struct h4_file *f, int flags)
 
 	if (!(flags & O_TRUNC))
 		return 0;
+	err = inode_commit(inode);	/* earlier writes must not come back */
+	if (err)
+		return err;
 	memset(&at, 0, sizeof(at));
 	at.valid = HSFS_ATTR_SIZE;
 	at.size = 0;
@@ -809,8 +970,12 @@ static void hsi_nfs4_release(struct hsfs_inode *inode, uint64_t fh)
 
 	if (!f)
 		return;
-	if (f->os)
+	if (f->os) {
+		/* flush() has reported errors already; this is the last chance
+		 * to get the data out before the file is closed. */
+		os_commit(inode->sb, f->os);
 		ostate_put(NFS4_NFS(inode->sb), f->os);
+	}
 	free(f);
 }
 
@@ -835,16 +1000,22 @@ static int hsi_nfs4_read(struct hsfs_rw_info *rw)
 	return 0;
 }
 
-/* Writes go out FILE_SYNC: stable when the call returns, so fsync has nothing
- * to do.  (UNSTABLE + COMMIT is milestone W3.) */
+/*
+ * Writes go out UNSTABLE: the server may keep them in memory.  Each is kept
+ * (see wlog_*) until fsync, flush (close), a size change or the last release
+ * COMMITs it.  A write on a file without open state, or one that must be
+ * synchronous (direct I/O), goes out FILE_SYNC.
+ */
 static int hsi_nfs4_write(struct hsfs_rw_info *rw)
 {
 	struct h4_file *f = file_of(rw->fh);
+	struct h4_ostate *os = f ? f->os : NULL;
 	struct h4_stateid tmp;
 	const struct h4_stateid *sid;
 	struct h4_attr post;
+	uint8_t verf[H4_VERF_SIZE];
 	uint32_t n = 0, len;
-	int err;
+	int err, committed, stable;
 
 	rw->ret_count = 0;
 	if (f && !(f->access & H4_ACCESS_WRITE))
@@ -854,21 +1025,71 @@ static int hsi_nfs4_write(struct hsfs_rw_info *rw)
 		return err;
 	len = rw->rw_size < rw->inode->sb->wsize ? rw->rw_size :
 	      (uint32_t)rw->inode->sb->wsize;
+	stable = (os && rw->stable != HSFS_FILE_SYNC) ? H4_UNSTABLE : H4_FILE_SYNC;
+
+	if (os)
+		pthread_mutex_lock(&os->wlock);
 	err = h4_write(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), sid,
-		       rw->rw_off, rw->data.data_val, len, bm_attr, &n, &post);
+		       rw->rw_off, rw->data.data_val, len, stable, bm_attr, &n,
+		       &committed, verf, &post);
 	if (err)
-		return err;
+		goto out;
 	refresh_from(rw->inode, &post);
-	if (n == 0)
-		return EIO;	/* never loop on a server that takes nothing */
+	if (n == 0) {
+		err = EIO;	/* never loop on a server that takes nothing */
+		goto out;
+	}
+
+	if (committed == H4_UNSTABLE && os) {
+		struct h4_wext *e;
+
+		/* An earlier unstable write was made under another verifier:
+		 * the server restarted since, send those again. */
+		if (os->wext && memcmp(os->wverf, verf, sizeof(verf))) {
+			err = wlog_resend(rw->inode->sb, os);
+			if (err)
+				goto out;
+		}
+		e = malloc(sizeof(*e) + n);
+		if (!e) {
+			err = ENOMEM;
+			goto out;
+		}
+		e->next = NULL;
+		e->off = rw->rw_off;
+		e->len = n;
+		memcpy(e->data, rw->data.data_val, n);
+		*os->wtail = e;
+		os->wtail = &e->next;
+		os->wbytes += n;
+		memcpy(os->wverf, verf, sizeof(verf));
+		if (os->wbytes >= H4_WLOG_MAX) {
+			err = wlog_commit(rw->inode->sb, os);
+			if (err)
+				goto out;
+		}
+	}
 	rw->ret_count = n;
-	return 0;
+out:
+	if (os)
+		pthread_mutex_unlock(&os->wlock);
+	return err;
 }
 
-static int hsi_nfs4_fsync(struct hsfs_inode *inode _U_, uint64_t fh _U_,
+/* fsync(2) and close(2): the data must be stable on the server. */
+static int hsi_nfs4_fsync(struct hsfs_inode *inode, uint64_t fh,
 			  int datasync _U_)
 {
-	return 0;
+	struct h4_file *f = file_of(fh);
+
+	if (f && f->os)
+		return os_commit(inode->sb, f->os);
+	return inode_commit(inode);
+}
+
+static int hsi_nfs4_flush(struct hsfs_inode *inode, uint64_t fh)
+{
+	return hsi_nfs4_fsync(inode, fh, 0);
 }
 
 /* ---- namespace changes and setattr ----------------------------------------- */
@@ -1066,6 +1287,11 @@ static int hsi_nfs4_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr,
 	struct nfs4_attrs a;
 	int err;
 
+	if (attr->valid & HSFS_ATTR_SIZE) {
+		err = inode_commit(inode);	/* a resend must not undo it */
+		if (err)
+			return err;
+	}
 	err = encode_sattr(&sa, attr);
 	if (err)
 		return err;
@@ -1317,6 +1543,7 @@ const struct hsfs_nfs_ops hsi_nfs4_ops = {
 	.release	= hsi_nfs4_release,
 	.create_open	= hsi_nfs4_create_open,
 	.fsync		= hsi_nfs4_fsync,
+	.flush		= hsi_nfs4_flush,
 	.mkdir		= hsi_nfs4_mkdir,
 	.mknod		= hsi_nfs4_mknod,
 	.symlink	= hsi_nfs4_symlink,
