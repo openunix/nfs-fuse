@@ -67,6 +67,12 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	}
 	if ((hsfs_opts->debug & HSFS_DEBUG_LIBNFS))
 		nfs_set_debug(nfs, hsfs_opts->debug & HSFS_DEBUG_LIBNFS);
+	/*
+	 * A server restart closes the connection: connect again and resend what
+	 * was in flight.  Each call has its own time limit (hsi_nfs4_rpc.c), so
+	 * "forever" does not hang the caller.
+	 */
+	nfs_set_autoreconnect(nfs, -1);
 
 	/* TODO: Should be a loop for some times and then go background if needed */
 	err = nfs_mount2(nfs, hsfs_opts->hostname, hsfs_opts->hostpath, &fattr);
@@ -78,6 +84,7 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
 		hsfs_log_fattr(&fattr);
 
+	h4_set_server(hsfs_opts->hostname);
 	root_fh = nfs_get_rootfhi(nfs);
 
 	nfs_copy_fhi(&nfh, root_fh->len, root_fh->val);

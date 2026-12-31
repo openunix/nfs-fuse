@@ -535,6 +535,16 @@ struct h4_ostate {
 	int refs;
 
 	/*
+	 * Recovery (W4): when the server forgets our state the file is opened
+	 * again with the same access modes.  rlock serializes that; anon: the
+	 * file could not be opened again (renamed or removed), I/O goes on with
+	 * the anonymous stateid.
+	 */
+	pthread_mutex_t rlock;
+	uint32_t access;	/* union of the H4_ACCESS_* of all opens */
+	int anon;
+
+	/*
 	 * UNSTABLE writes the server has not committed yet (milestone W3).
 	 * They are kept until a COMMIT returns the verifier that the WRITEs
 	 * returned; if it differs the server restarted and may have lost them,
@@ -580,6 +590,7 @@ static struct h4_file *file_new(const struct nfs_fh *fh,
 			return NULL;
 		}
 		pthread_mutex_init(&os->wlock, NULL);
+		pthread_mutex_init(&os->rlock, NULL);
 		os->wtail = &os->wext;
 		memcpy(os->fh, fh->data, fh->size);
 		os->fhlen = fh->size;
@@ -591,6 +602,7 @@ static struct h4_file *file_new(const struct nfs_fh *fh,
 		os->sid = r->sid;
 	}
 	os->refs++;
+	os->access |= access;
 	f->os = os;
 	pthread_mutex_unlock(&ostate_lock);
 	return f;
@@ -656,25 +668,85 @@ static struct h4_file *file_of(uint64_t fh)
 	return (struct h4_file *)(uintptr_t)fh;
 }
 
-/* The stateid to use for I/O needing @need: *@sid is filled in and the result
- * is @sid, or NULL for the anonymous stateid.  *@err is set when the file's
- * state was lost. */
-static const struct h4_stateid *file_sid(struct h4_file *f, uint32_t need,
+static int reopen_by_name(struct hsfs_inode *inode, uint32_t access,
+			  struct h4_open_res *res);
+
+/*
+ * The server forgot our open state (it restarted, or the lease ran out): open
+ * the file again, by reclaim if the server allows it, else by name.  Only one
+ * thread does it; the others find the new stateid in place.
+ */
+static int os_recover(struct hsfs_inode *inode, struct h4_ostate *os)
+{
+	struct h4_open_res res;
+	int err;
+
+	pthread_mutex_lock(&os->rlock);
+	if (os->gen == h4_client_gen()) {
+		pthread_mutex_unlock(&os->rlock);
+		return 0;
+	}
+	err = h4_reclaim(NFS4_NFS(inode->sb), os->fh, os->fhlen, os->access,
+			 &res);
+	if (err == ENOTRECOVERABLE)
+		err = reopen_by_name(inode, os->access, &res);
+	pthread_mutex_lock(&ostate_lock);
+	if (!err) {
+		os->sid = res.sid;
+		os->gen = res.gen;
+		os->anon = 0;
+	} else if (err == ENOENT || err == ESTALE) {
+		/* nothing to open: carry on without open state */
+		os->gen = h4_client_gen();
+		os->anon = 1;
+		err = 0;
+	}
+	pthread_mutex_unlock(&ostate_lock);
+	pthread_mutex_unlock(&os->rlock);
+	return err;
+}
+
+/*
+ * The stateid to use for I/O needing @need: *@sid is filled in and the result
+ * is @sid, or NULL for the anonymous stateid.  *@err is set when the state
+ * could not be recovered.
+ */
+static const struct h4_stateid *file_sid(struct hsfs_inode *inode,
+					 struct h4_file *f, uint32_t need,
 					 struct h4_stateid *sid, int *err)
 {
 	*err = 0;
 	if (!f || !f->os)
 		return NULL;
 	if (f->os->gen != h4_client_gen()) {
-		*err = EIO;	/* the server forgot our opens */
-		return NULL;
+		*err = os_recover(inode, f->os);
+		if (*err)
+			return NULL;
 	}
-	if (!(f->access & need))
+	if (!(f->access & need) || f->os->anon)
 		return NULL;
 	pthread_mutex_lock(&ostate_lock);
 	*sid = f->os->sid;
 	pthread_mutex_unlock(&ostate_lock);
 	return sid;
+}
+
+/*
+ * An I/O request failed.  If it was because the server lost our state, mark
+ * the file's state stale (unless another thread has recovered it already) and
+ * say so: the caller asks file_sid() again and repeats the request.
+ */
+static int state_lost_retry(struct h4_file *f, const struct h4_stateid *used)
+{
+	struct h4_ostate *os = f ? f->os : NULL;
+
+	if (!os || !used || !h4_state_lost())
+		return 0;
+	pthread_mutex_lock(&ostate_lock);
+	if (!memcmp(os->sid.other, used->other, sizeof(used->other)))
+		os->gen = h4_client_gen() - 1;
+	pthread_mutex_unlock(&ostate_lock);
+	return 1;
 }
 
 static struct h4_file *file_anon(uint32_t access)
@@ -816,6 +888,7 @@ static void ostate_put(struct nfs_context *nfs, struct h4_ostate *os)
 	pthread_mutex_unlock(&ostate_lock);
 	wlog_clear(os);
 	pthread_mutex_destroy(&os->wlock);
+	pthread_mutex_destroy(&os->rlock);
 	free(os);
 	h4_close(nfs, fh, fhlen, &sid, gen);
 }
@@ -870,6 +943,40 @@ static void drop_open(struct hsfs_super *sb, const struct h4_open_res *res,
 	}
 }
 
+/* Open the file of @inode again through the name it was last seen under.  The
+ * name may belong to another file by now: that is ESTALE. */
+static int reopen_by_name(struct hsfs_inode *inode, uint32_t access,
+			  struct h4_open_res *res)
+{
+	struct hsfs_super *sb = inode->sb;
+	uint8_t pfh[128];
+	uint32_t pfhlen;
+	char *name = NULL;
+	struct nfs4_attrs a;
+	int err;
+
+	if (!get_name(inode, pfh, &pfhlen, &name))
+		return ESTALE;
+	err = h4_open(NFS4_NFS(sb), pfh, pfhlen, name, access, H4_NOCREATE,
+		      NULL, bm_attr, res);
+	free(name);
+	if (err)
+		return err;
+	memset(&a, 0, sizeof(a));
+	if (decode_attrs(&res->obj, &a) || !a.have_fh ||
+	    a.fh.size != NFS_FH(inode)->size ||
+	    memcmp(a.fh.data, NFS_FH(inode)->data, a.fh.size)) {
+		/* another file: close that open, it is not ours */
+		if (a.have_fh)
+			h4_close(NFS4_NFS(sb), a.fh.data, a.fh.size, &res->sid,
+				 res->gen);
+		h4_attr_free(&res->obj);
+		return ESTALE;
+	}
+	h4_attr_free(&res->obj);
+	return 0;
+}
+
 /* The kernel passes O_TRUNC down to open (atomic_o_trunc): do the truncation
  * here, with the stateid just obtained. */
 static int open_truncate(struct hsfs_inode *inode, struct h4_file *f, int flags)
@@ -892,11 +999,16 @@ static int open_truncate(struct hsfs_inode *inode, struct h4_file *f, int flags)
 	err = encode_sattr(&sa, &at);
 	if (err)
 		return err;
-	sid = file_sid(f, H4_ACCESS_WRITE, &tmp, &err);
-	if (err)
-		return err;
-	err = h4_setattr_sid(NFS4_NFS(inode->sb), FHARGS(inode), sid, &sa,
-			     bm_attr, &raw);
+	for (int tries = 0; ; tries++) {
+		sid = file_sid(inode, f, H4_ACCESS_WRITE, &tmp, &err);
+		if (err)
+			return err;
+		err = h4_setattr_sid(NFS4_NFS(inode->sb), FHARGS(inode), sid,
+				     &sa, bm_attr, &raw);
+		if (err && tries < 3 && state_lost_retry(f, sid))
+			continue;
+		break;
+	}
 	if (err)
 		return err;
 	refresh_from(inode, &raw);
@@ -988,11 +1100,19 @@ static int hsi_nfs4_read(struct hsfs_rw_info *rw)
 
 	rw->ret_count = 0;
 	rw->eof = 0;
-	sid = file_sid(file_of(rw->fh), H4_ACCESS_READ, &tmp, &err);
-	if (err)
-		return err;
-	err = h4_read(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), sid,
-		      rw->rw_off, rw->rw_size, rw->data.data_val, &n, &eof);
+	for (int tries = 0; ; tries++) {
+		struct h4_file *f = file_of(rw->fh);
+
+		sid = file_sid(rw->inode, f, H4_ACCESS_READ, &tmp, &err);
+		if (err)
+			return err;
+		err = h4_read(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), sid,
+			      rw->rw_off, rw->rw_size, rw->data.data_val, &n,
+			      &eof);
+		if (err && tries < 3 && state_lost_retry(f, sid))
+			continue;
+		break;
+	}
 	if (err)
 		return err;
 	rw->ret_count = n;
@@ -1020,18 +1140,23 @@ static int hsi_nfs4_write(struct hsfs_rw_info *rw)
 	rw->ret_count = 0;
 	if (f && !(f->access & H4_ACCESS_WRITE))
 		return EBADF;
-	sid = file_sid(f, H4_ACCESS_WRITE, &tmp, &err);
-	if (err)
-		return err;
 	len = rw->rw_size < rw->inode->sb->wsize ? rw->rw_size :
 	      (uint32_t)rw->inode->sb->wsize;
 	stable = (os && rw->stable != HSFS_FILE_SYNC) ? H4_UNSTABLE : H4_FILE_SYNC;
 
 	if (os)
 		pthread_mutex_lock(&os->wlock);
-	err = h4_write(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), sid,
-		       rw->rw_off, rw->data.data_val, len, stable, bm_attr, &n,
-		       &committed, verf, &post);
+	for (int tries = 0; ; tries++) {
+		sid = file_sid(rw->inode, f, H4_ACCESS_WRITE, &tmp, &err);
+		if (err)
+			goto out;
+		err = h4_write(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), sid,
+			       rw->rw_off, rw->data.data_val, len, stable,
+			       bm_attr, &n, &committed, verf, &post);
+		if (err && tries < 3 && state_lost_retry(f, sid))
+			continue;
+		break;
+	}
 	if (err)
 		goto out;
 	refresh_from(rw->inode, &post);

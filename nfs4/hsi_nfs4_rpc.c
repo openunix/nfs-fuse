@@ -140,15 +140,139 @@ static int wait_for_reply(struct rpc_context *rpc, struct sync_call *c)
  * rebuild the request.  *@nfs_status gets the nfsstat4 of the COMPOUND, or -1
  * when no reply was received (the outcome is then unknown).
  */
+/*
+ * The connection is gone (the server restarted, or dropped us).  Connect
+ * again; the server may need a few seconds before it listens.  Called with
+ * rpc_lock held.
+ */
+#define NFS4_RECONNECT_S	60
+#define NFS4_PORT		2049
+
+static char *server_host;
+
+void h4_set_server(const char *host)
+{
+	free(server_host);
+	server_host = host ? strdup(host) : NULL;
+}
+
+static void connect_cb(struct rpc_context *rpc, int status, void *data,
+		       void *priv)
+{
+	int *result = priv;
+
+	(void)rpc;
+	(void)data;
+	*result = status == RPC_STATUS_SUCCESS ? 1 : -1;
+}
+
+static int reconnect(struct rpc_context *rpc)
+{
+	time_t deadline = time(NULL) + NFS4_RECONNECT_S;
+
+	if (!server_host)
+		return EIO;
+	rpc_disconnect(rpc, "reconnecting");
+	for (;;) {
+		int result = 0;
+
+		if (rpc_connect_async(rpc, server_host, NFS4_PORT, connect_cb,
+				      &result) == 0) {
+			time_t until = time(NULL) + 10;
+
+			while (!result && time(NULL) < until) {
+				struct pollfd pfd;
+				int revents;
+
+				pfd.fd = rpc_get_fd(rpc);
+				pfd.events = rpc_which_events(rpc);
+				pfd.revents = 0;
+				revents = poll(&pfd, 1, NFS4_POLL_MS) < 0 ?
+					  -1 : pfd.revents;
+				if (rpc_service(rpc, revents) < 0)
+					break;
+			}
+			if (result > 0)
+				return 0;
+		}
+		rpc_disconnect(rpc, "connect failed");
+		if (time(NULL) >= deadline)
+			return EIO;
+		usleep(500 * 1000);
+	}
+}
+
+static __thread int last_state_lost;
+
+/* Did the last COMPOUND of this thread fail because the server no longer
+ * knows our client ID or open state (restart, expired lease)? */
+int h4_state_lost(void)
+{
+	return last_state_lost;
+}
+
+static int is_state_error(int nfs_status)
+{
+	switch (nfs_status) {
+	case NFS4ERR_STALE_CLIENTID:
+	case NFS4ERR_EXPIRED:
+	case NFS4ERR_STALE_STATEID:
+	case NFS4ERR_BAD_STATEID:
+	case NFS4ERR_OLD_STATEID:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/*
+ * A server that restarted refuses ordinary requests with NFS4ERR_GRACE until
+ * its grace period (about a lease time, 90 s by default) is over.  Wait for
+ * it that long, but never hold the RPC lock while waiting: other requests,
+ * the reclaim of open files among them, must go through.
+ */
+#define NFS4_GRACE_WAIT_S	150
+
+static int is_real_sid(const stateid4 *s)
+{
+	static const char zero[12];
+
+	return memcmp(s->other, zero, sizeof(zero)) != 0;
+}
+
+/* Does the request use a stateid that came from an OPEN? */
+static int uses_open_state(const nfs_argop4 *ops, unsigned int n)
+{
+	for (unsigned int i = 0; i < n; i++) {
+		switch (ops[i].argop) {
+		case OP_READ:
+			if (is_real_sid(&ops[i].nfs_argop4_u.opread.stateid))
+				return 1;
+			break;
+		case OP_WRITE:
+			if (is_real_sid(&ops[i].nfs_argop4_u.opwrite.stateid))
+				return 1;
+			break;
+		case OP_SETATTR:
+			if (is_real_sid(&ops[i].nfs_argop4_u.opsetattr.stateid))
+				return 1;
+			break;
+		}
+	}
+	return 0;
+}
+
 static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		       handler_t handler, void *priv, int retry,
 		       int *nfs_status)
 {
 	struct rpc_context *rpc = nfs_get_rpc_context(nfs);
 	COMPOUND4args args;
-	int tries, err = EIO;
+	int delays = 0, err = EIO, reconnects = 0;
+	time_t grace_end = 0;
 	size_t hint = 4096;
 
+	last_state_lost = 0;
 	if (nfs_status)
 		*nfs_status = -1;
 	memset(&args, 0, sizeof(args));
@@ -161,9 +285,9 @@ static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		if (ops[i].argop == OP_WRITE)
 			hint += ops[i].nfs_argop4_u.opwrite.data.data_len;
 
-	pthread_mutex_lock(&rpc_lock);
-	for (tries = 0; tries < NFS4_RETRIES; tries++) {
+	for (;;) {
 		struct sync_call *c = calloc(1, sizeof(*c));
+		int again = 0;
 
 		if (!c) {
 			err = ENOMEM;
@@ -172,37 +296,51 @@ static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		c->handler = handler;
 		c->priv = priv;
 
+		pthread_mutex_lock(&rpc_lock);
 		if (rpc_nfs4_compound_async2(rpc, sync_cb, &args, c, hint) != 0) {
 			free(c);
 			err = EIO;
-			break;
-		}
-		err = wait_for_reply(rpc, c);
-		if (err) {
+		} else if ((err = wait_for_reply(rpc, c)) != 0) {
 			/* The reply may still arrive; the callback frees c. */
 			c->abandoned = 1;
-			break;
-		}
-		if (c->rpc_status != RPC_STATUS_SUCCESS) {
+			if (err == EIO && reconnect(rpc) == 0 &&
+			    retry && ++reconnects <= 3)
+				again = 1;	/* resend over the new connection */
+		} else if (c->rpc_status != RPC_STATUS_SUCCESS) {
 			err = c->rpc_status == RPC_STATUS_TIMEOUT ?
 				ETIMEDOUT : EIO;
 			free(c);
-			break;
-		}
-		if (nfs_status)
-			*nfs_status = c->nfs_status;
-		if (retry && (c->nfs_status == NFS4ERR_DELAY ||
-			      c->nfs_status == NFS4ERR_GRACE)) {
-			err = EAGAIN;
+		} else {
+			if (nfs_status)
+				*nfs_status = c->nfs_status;
+			if (is_state_error(c->nfs_status))
+				last_state_lost = 1;
+			if (retry && c->nfs_status == NFS4ERR_GRACE &&
+			    uses_open_state(ops, n)) {
+				/* A server in its grace period answers GRACE
+				 * to a stateid from before its restart.  Do
+				 * not wait: the caller reclaims the open. */
+				last_state_lost = 1;
+			} else if (retry && c->nfs_status == NFS4ERR_GRACE) {
+				if (!grace_end)
+					grace_end = time(NULL) +
+						    NFS4_GRACE_WAIT_S;
+				again = time(NULL) < grace_end;
+			} else if (retry && c->nfs_status == NFS4ERR_DELAY) {
+				again = ++delays < NFS4_RETRIES;
+			}
+			if (again)
+				err = EAGAIN;
+			else
+				err = c->nfs_status ?
+					status_to_errno(c->nfs_status) : c->err;
 			free(c);
-			usleep(200 * 1000);
-			continue;
 		}
-		err = c->nfs_status ? status_to_errno(c->nfs_status) : c->err;
-		free(c);
-		break;
+		pthread_mutex_unlock(&rpc_lock);
+		if (!again)
+			break;
+		usleep(delays > 0 ? 200 * 1000 : 500 * 1000);
 	}
-	pthread_mutex_unlock(&rpc_lock);
 	return err;
 }
 
@@ -817,7 +955,9 @@ static int client_setup(struct nfs_context *nfs, const uint8_t *fh,
 {
 	static const uint32_t bm_lease[2] = { 1U << 10, 0 };
 	char host[64] = "";
-	char idstr[160];
+	static char idstr[160];		/* the same string for the whole life of the
+					 * process: that is what lets a restarted
+					 * server match our reclaims to us */
 	struct timespec ts;
 	nfs_argop4 op[2];
 	SETCLIENTID4args *a;
@@ -826,9 +966,12 @@ static int client_setup(struct nfs_context *nfs, const uint8_t *fh,
 	int err;
 
 	clock_gettime(CLOCK_REALTIME, &ts);
-	gethostname(host, sizeof(host) - 1);
-	snprintf(idstr, sizeof(idstr), "nfs-fuse/%s/%d/%ld.%09ld/%u", host,
-		 (int)getpid(), (long)ts.tv_sec, ts.tv_nsec, st.counter++);
+	if (!idstr[0]) {
+		gethostname(host, sizeof(host) - 1);
+		snprintf(idstr, sizeof(idstr), "nfs-fuse/%s/%d/%ld.%09ld/%u",
+			 host, (int)getpid(), (long)ts.tv_sec, ts.tv_nsec,
+			 st.counter++);
+	}
 
 	memset(op, 0, sizeof(op));
 	op[0].argop = OP_SETCLIENTID;
@@ -942,6 +1085,30 @@ static void start_renewer(struct nfs_context *nfs)
 
 /* ---- OPEN, OPEN_CONFIRM, CLOSE ----------------------------------------- */
 
+/*
+ * DELAY and GRACE for a call that carries a sequence id (and so cannot be
+ * retried inside compound_ex): wait, without st.lock, and say whether to try
+ * again.  Called with st.lock held.
+ */
+static int retry_wait(int status, int *delays, time_t *grace_end)
+{
+	if (status == NFS4ERR_GRACE) {
+		if (!*grace_end)
+			*grace_end = time(NULL) + NFS4_GRACE_WAIT_S;
+		if (time(NULL) >= *grace_end)
+			return 0;
+	} else if (status == NFS4ERR_DELAY) {
+		if (++*delays >= NFS4_RETRIES)
+			return 0;
+	} else {
+		return 0;
+	}
+	pthread_mutex_unlock(&st.lock);
+	usleep(500 * 1000);
+	pthread_mutex_lock(&st.lock);
+	return 1;
+}
+
 struct open_priv {
 	struct multi_res m;
 	struct h4_open_res *res;
@@ -1017,11 +1184,12 @@ int h4_open(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
 	    struct h4_open_res *res)
 {
 	int attempt, err = EIO;
-	int reset_done = 0;
+	int reset_done = 0, delays = 0;
+	time_t grace_end = 0;
 
 	memset(res, 0, sizeof(*res));
 	pthread_mutex_lock(&st.lock);
-	for (attempt = 0; attempt < 30; attempt++) {
+	for (attempt = 0; attempt < 1000; attempt++) {
 		char ownbuf[64];
 		nfs_argop4 op[6];
 		OPEN4args *a;
@@ -1078,10 +1246,8 @@ int h4_open(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
 			h4_attr_free(&res->dir);
 		}
 
-		if (status == NFS4ERR_DELAY || status == NFS4ERR_GRACE) {
-			usleep(200 * 1000);
+		if (retry_wait(status, &delays, &grace_end))
 			continue;
-		}
 		if ((status == NFS4ERR_STALE_CLIENTID ||
 		     status == NFS4ERR_EXPIRED) && !reset_done) {
 			client_lost();
@@ -1114,10 +1280,110 @@ int h4_open(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
 	return err;
 }
 
+static int h_reopen(COMPOUND4res *res, void *priv)
+{
+	struct open_priv *p = priv;
+	nfs_resop4 *ro = res_find(res, OP_OPEN);
+	OPEN4resok *ok;
+
+	if (!ro)
+		return EIO;
+	ok = &ro->nfs_resop4_u.opopen.OPEN4res_u.resok4;
+	p->res->sid.seqid = ok->stateid.seqid;
+	memcpy(p->res->sid.other, ok->stateid.other, sizeof(p->res->sid.other));
+	p->rflags = ok->rflags;
+	return 0;
+}
+
+/*
+ * Get open state for the file @fh again after the server forgot it: a new
+ * client ID if needed, then OPEN with CLAIM_PREVIOUS, which a server that has
+ * just restarted accepts during its grace period.  ENOTRECOVERABLE: the
+ * server does not allow the reclaim (grace is over, or it never knew us); the
+ * caller then opens the file by name.
+ */
+int h4_reclaim(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	       uint32_t access, struct h4_open_res *res)
+{
+	int attempt, err = EIO, reset_done = 0, delays = 0;
+	time_t grace_end = 0;
+
+	memset(res, 0, sizeof(*res));
+	pthread_mutex_lock(&st.lock);
+	for (attempt = 0; attempt < 1000; attempt++) {
+		char ownbuf[64];
+		nfs_argop4 op[2];
+		OPEN4args *a;
+		struct open_priv p;
+		int status;
+
+		if (!st.have_client) {
+			err = client_setup(nfs, fh, fhlen);
+			if (err)
+				break;
+		}
+		memset(op, 0, sizeof(op));
+		memset(&p, 0, sizeof(p));
+		op_putfh(&op[0], fh, fhlen);
+		op[1].argop = OP_OPEN;
+		a = &op[1].nfs_argop4_u.opopen;
+		a->seqid = st.seqid;
+		a->share_access = access;
+		a->share_deny = 0;
+		set_owner(&a->owner, ownbuf, sizeof(ownbuf));
+		a->openhow.opentype = OPEN4_NOCREATE;
+		a->claim.claim = CLAIM_PREVIOUS;
+		a->claim.open_claim4_u.delegate_type = OPEN_DELEGATE_NONE;
+		p.res = res;
+
+		err = compound_ex(nfs, op, 2, h_reopen, &p, 0, &status);
+		seqid_done(status);
+		if (retry_wait(status, &delays, &grace_end))
+			continue;
+		if ((status == NFS4ERR_STALE_CLIENTID ||
+		     status == NFS4ERR_EXPIRED) && !reset_done) {
+			client_lost();
+			reset_done = 1;
+			continue;
+		}
+		if (status == NFS4ERR_BAD_SEQID && !reset_done) {
+			reset_done = 1;
+			continue;
+		}
+		if (status == NFS4ERR_NO_GRACE ||
+		    status == NFS4ERR_RECLAIM_BAD ||
+		    status == NFS4ERR_RECLAIM_CONFLICT ||
+		    status == NFS4ERR_NOTSUPP ||
+		    status == NFS4ERR_GRACE ||
+		    status == NFS4ERR_EXPIRED ||
+		    status == NFS4ERR_STALE_CLIENTID) {
+			err = ENOTRECOVERABLE;
+			break;
+		}
+		if (err)
+			break;
+
+		res->gen = st.gen;
+		st.nopen++;
+		if (p.rflags & 0x2 /* OPEN4_RESULT_CONFIRM */) {
+			err = open_confirm(nfs, fh, fhlen, &res->sid);
+			if (err) {
+				st.nopen--;
+				break;
+			}
+		}
+		start_renewer(nfs);
+		break;
+	}
+	pthread_mutex_unlock(&st.lock);
+	return err;
+}
+
 int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	     const struct h4_stateid *sid, uint32_t gen)
 {
-	int attempt, err = 0;
+	int attempt, err = 0, delays = 0;
+	time_t grace_end = 0;
 
 	pthread_mutex_lock(&st.lock);
 	if (gen != st.gen || !st.have_client) {
@@ -1126,7 +1392,7 @@ int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	}
 	if (st.nopen)
 		st.nopen--;
-	for (attempt = 0; attempt < 30; attempt++) {
+	for (attempt = 0; attempt < 1000; attempt++) {
 		nfs_argop4 op[2];
 		CLOSE4args *a;
 		int status;
@@ -1139,10 +1405,10 @@ int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 		set_stateid(&a->open_stateid, sid);
 		err = compound_ex(nfs, op, 2, NULL, NULL, 0, &status);
 		seqid_done(status);
-		if (status == NFS4ERR_DELAY || status == NFS4ERR_GRACE) {
-			usleep(200 * 1000);
+		if (gen != st.gen)
+			break;		/* the client ID was replaced meanwhile */
+		if (retry_wait(status, &delays, &grace_end))
 			continue;
-		}
 		break;
 	}
 	pthread_mutex_unlock(&st.lock);
