@@ -20,6 +20,7 @@ match() {
 }
 
 cmd="$nfs -V";       match '[0-9]\.[0-9]\.[0-9]' 0 $path$cmd;   ok $? "$cmd"
+cmd="$nfs -V (licence notice)"; match 'GNU GPL version 3 or later' 0 $path$nfs -V; ok $? "$cmd"
 cmd="$nfs --version"; match '[0-9]\.[0-9]\.[0-9]' 0 $path$cmd;  ok $? "$cmd"
 cmd="$nfs -h";       match "^usage: $nfs" 0 $path$cmd;          ok $? "$cmd"
 cmd="$nfs --help";   match "^usage: $nfs" 0 $path$cmd;          ok $? "$cmd"
