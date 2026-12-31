@@ -69,6 +69,10 @@ static void exit_usage(int err)
 static void print_version(void)
 {
 	printf("%s: (%s)\n", program_invocation_short_name, PACKAGE_STRING);
+	printf("Copyright (C) 2012-2026 Feng Shuo and the HSFS / nfs-fuse contributors.\n"
+	       "License GPLv3+: GNU GPL version 3 or later <https://gnu.org/licenses/gpl.html>.\n"
+	       "This is free software: you are free to change and redistribute it.\n"
+	       "There is NO WARRANTY, to the extent permitted by law.\n\n");
 	printf("FUSE library version %s\n", fuse_pkgversion());
 	fuse_lowlevel_version();
 	exit(0);

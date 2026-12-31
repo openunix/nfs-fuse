@@ -62,6 +62,15 @@ Still open:
    GPLv3, but the exact notice should come from the original).
 2. `nfs4/libnfs-raw-nfs4.h` (from the RFC text) has no SPDX tag.
 
+## Machine-readable licensing
+
+The licence texts are in `LICENSES/` (GPL-3.0-or-later, GPL-2.0-or-later,
+LGPL-2.1-or-later, BSD-2-Clause), one per SPDX identifier used in the tree, and
+`REUSE.toml` adds the project's copyright to the files that carry none, as the
+REUSE specification (https://reuse.software) asks. The eight files listed in #21
+have no licence yet, so `reuse lint` will report them until their notices are
+restored.
+
 ## Contributions
 
 Contributions are accepted under the licence of the file they change, with a

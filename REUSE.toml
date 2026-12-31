@@ -1,0 +1,23 @@
+version = 1
+SPDX-PackageName = "nfs-fuse"
+SPDX-PackageDownloadLocation = "https://github.com/openunix/nfs-fuse"
+
+# Source files carry their own SPDX-License-Identifier (and most a copyright
+# line).  This adds the project's copyright to those that have none; it is
+# combined with what is in the file.  The files that came from nfs-utils,
+# util-linux and glibc are not listed here until their original notices are
+# restored (see docs/licensing.md).
+[[annotations]]
+path = ["fuse/**", "lib/**", "nfs3/**", "nfs4/**", "nfs_common/**", "include/**", "utils/**", "nfs/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2012-2026 Feng Shuo and the HSFS / nfs-fuse contributors"
+
+# Everything that is not source code.
+[[annotations]]
+path = ["docs/**", "man/**", "tests/**", "*.md", "*.am", "configure.ac", "autogen.sh", "m4/**", ".github/**", ".gitignore", ".gitmodules", "AUTHORS", "ChangeLog", "NEWS", "README", "README.*", "INSTALL", "REUSE.toml"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2012-2026 Feng Shuo and the HSFS / nfs-fuse contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The licence texts are not annotated; the test suites in contrib/ are git
+# submodules with their own licences and are not part of nfs-fuse.
