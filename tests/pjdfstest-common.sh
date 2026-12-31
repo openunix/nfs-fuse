@@ -52,7 +52,7 @@ trap cleanup EXIT
 # checks their access (all requests go to the server with one credential).
 mount_nfs4() {
 	exportfs -o rw,insecure,no_root_squash,fsid="$1" "127.0.0.1:$EXPORT" || skip "exportfs failed"
-	"$BIN" -o nfsvers=4,allow_other,default_permissions "127.0.0.1:$EXPORT" "$MNT"
+	"$BIN" -o nfsvers=${NFS_FUSE_TEST_NFSVERS:-4},allow_other,default_permissions "127.0.0.1:$EXPORT" "$MNT"
 	for _ in $(seq 1 50); do mountpoint -q "$MNT" && break; sleep 0.2; done
 	mountpoint -q "$MNT" || { echo "not ok - mount failed"; exit 1; }
 }

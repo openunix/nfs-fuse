@@ -478,6 +478,12 @@ static int hsfs_cmdline_proc(void *data, const char *arg, int key,
 		default:
 			if (hsfs_is_mount8_option(arg))
 				break;
+			/* libfuse's own options (allow_other, ...) are not for
+			 * the NFS option parser, which would reject them. */
+			if (arg[0] == '-' || hsi_is_fuse_lib_option(arg)) {
+				ret = 1;
+				break;
+			}
 			ret = fuse_opt_add_opt(&(hsfs_opts->udata), arg);
 			if (ret == 0)
 				ret = 1; /* currently we send everything to fuse as we don't know what they want. */
