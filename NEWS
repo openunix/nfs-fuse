@@ -1,5 +1,27 @@
 nfs-fuse NEWS -- release notes, newest first.
 
+0.3.4 (2026-12-31)
+  NFSv4.0
+  * Open files survive a server restart or a lease expiry: the client connects
+    again, gets a new client ID and opens the files again (reclaim in the
+    grace period, else by name).  Requests wait for the grace period (up to
+    150 s) instead of failing after 6 s.
+  NFSv3
+  * Listing the root of a mount works (#13); touch -d sets the time as asked
+    (#14); writes are FILE_SYNC, so a server reboot cannot lose data that
+    was never committed.
+  * Options of libfuse (allow_other, -d, ...) no longer make an NFSv3 mount
+    exit silently.
+  Licence
+  * The files kept as they are in nfs-utils have their licence recorded in
+    REUSE.toml (#21).
+  Tests
+  * make check: t0021 (NFSv3, 33 checks) and t0022 (restarts nfsd with a short
+    lease and grace time and checks that open files keep working).
+    NFS_FUSE_TEST_NFSVERS=3 runs the pjdfstest scripts over NFSv3 (fails in
+    32 files for now, #29).
+  Known problems: #9 #12 #17 #18 #29.
+
 0.3.3 (2026-12-31)
   NFSv4.0 client (new, -o nfsvers=4)
   * Read and write: lookup, getattr, readdir(plus), readlink, statfs, create,
