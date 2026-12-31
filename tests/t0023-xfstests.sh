@@ -4,7 +4,8 @@
 # Skipped unless the submodule is checked out and xfstests builds.
 #
 # Set XFSTESTS_ARGS to run something else, e.g. XFSTESTS_ARGS="-g quick"
-# (25 minutes; some of those tests fail, see issue #33).
+# (25 minutes); the failures listed in tests/xfstests.expected-failures (issue
+# #33) are not counted.  NFS_FUSE_TEST_NFSVERS=3 runs it over NFSv3.
 
 . "$(dirname "$0")/pjdfstest-common.sh"
 need_submodule contrib/xfstests/check
@@ -19,13 +20,14 @@ TESTS="generic/002 generic/005 generic/023 generic/029 generic/030
 	generic/258 generic/308 generic/309 generic/314 generic/317
 	generic/355 generic/360 generic/362 generic/378 generic/393
 	generic/394 generic/401 generic/406 generic/412 generic/423
-	generic/428 generic/430 generic/431 generic/432 generic/433
-	generic/437 generic/443 generic/448 generic/451 generic/465
-	generic/490 generic/519 generic/525 generic/532 generic/564
-	generic/565 generic/591 generic/597 generic/598 generic/609
-	generic/632 generic/634 generic/637 generic/638 generic/639
-	generic/647 generic/678 generic/680 generic/696 generic/706
-	generic/708 generic/729 generic/755 generic/763"
+	generic/426 generic/428 generic/430 generic/431 generic/432
+	generic/433 generic/437 generic/443 generic/448 generic/451
+	generic/465 generic/467 generic/490 generic/519 generic/525
+	generic/532 generic/564 generic/565 generic/591 generic/597
+	generic/598 generic/609 generic/632 generic/634 generic/637
+	generic/638 generic/639 generic/647 generic/678 generic/680
+	generic/696 generic/706 generic/708 generic/729 generic/755
+	generic/763"
 ARGS=${XFSTESTS_ARGS:-$TESTS}
 
 # build a private copy: the submodule itself stays clean
@@ -70,7 +72,7 @@ while [ \$# -gt 0 ]; do
 done
 case ",\$opts," in *,remount,*) type= ;; esac   # the kernel does a remount
 if [ "\$type" = fuse.nfs-fuse ]; then
-	exec "$BIN" -o "nfsvers=4,fsname=\${pos[0]}\${opts:+,\$opts}" "\${pos[@]}"
+	exec "$BIN" -o "nfsvers=${NFS_FUSE_TEST_NFSVERS:-4},fsname=\${pos[0]}\${opts:+,\$opts}" "\${pos[@]}"
 fi
 args=()
 [ -n "\$type" ] && args+=(-t "\$type")
@@ -98,6 +100,8 @@ tail -8 "$WORK/check.log"
 n=0; failed_any=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed_any=1; fi; }
 grep -q '^Ran: ' "$WORK/check.log";                 ok $? "xfstests ran to the end"
-! grep -q '^Failures: ' "$WORK/check.log";          ok $? "no failing tests$(sed -n 's/^Failures: /: /p' "$WORK/check.log")"
+failures=$(sed -n 's/^Failures: //p' "$WORK/check.log")
+unexpected=$(for t in $failures; do grep -qx "$t" "$TESTDIR/xfstests.expected-failures" || echo "$t"; done)
+[ -z "$unexpected" ];                              ok $? "no unexpected failures${unexpected:+: $(echo $unexpected)}"
 echo "1..$n"
 exit $failed_any

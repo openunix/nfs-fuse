@@ -210,6 +210,9 @@ support, and an explicit time given to
 .BR touch \ \-d
 is not applied correctly on NFSv3.
 Only one mount per process is supported.
+File handles (
+.BR open_by_handle_at (2))
+work only while the file system stays mounted.
 .SH BUGS
 The option handling has not caught up with the code that was written for it:
 .IP \(bu 3

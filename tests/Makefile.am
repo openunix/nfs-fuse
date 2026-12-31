@@ -16,4 +16,4 @@ TEST_EXTENSIONS = .sh
 # 900 s: t0016, t0017 and t0023 run whole test suites (several minutes).
 SH_LOG_COMPILER = timeout 900 bash
 
-EXTRA_DIST = $(TESTS) pjdfstest-common.sh
+EXTRA_DIST = $(TESTS) pjdfstest-common.sh xfstests.expected-failures

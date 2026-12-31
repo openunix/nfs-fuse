@@ -1,0 +1,18 @@
+# xfstests that fail on nfs-fuse for reasons that are not bugs (issue #33).
+# tests/t0023-xfstests.sh does not count these as failures when it runs more
+# than its own list, e.g.  XFSTESTS_ARGS="-g quick" tests/t0023-xfstests.sh
+#
+# the server, not the client, sets the access time (noatime etc. have no effect)
+generic/003
+generic/120
+# need a block device
+generic/091
+generic/263
+generic/760
+# FUSE mounts are nodev: a character device node cannot be opened
+generic/184
+generic/434
+# file handles that survive a remount: a FUSE node ID cannot carry an NFS file handle
+generic/477
+# two mounts of one export, expects the cache coherence of the kernel NFS client
+generic/732
