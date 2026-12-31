@@ -28,3 +28,5 @@ C in the style of the existing code (kernel style: tabs of 8, braces on the
 same line for control flow). Every FUSE request gets exactly one reply, and
 every reply that carries an inode adds one to the inode's lookup count; see
 `docs/design.md`.
+
+Every file needs a licence and a copyright: an `SPDX-License-Identifier` line in the file, or an entry in `REUSE.toml` for files that cannot carry one. CI runs `reuse lint` (`pip install reuse`, then `reuse lint` in the top directory).

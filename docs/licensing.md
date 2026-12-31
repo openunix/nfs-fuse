@@ -56,13 +56,27 @@ Kept as they are:
 
 1. `nfs3/fstab.c`, `nfs3/nfs_mntent.c` and a few headers (`fstab.h`,
    `nfs_mntent.h`, `nfs_paths.h`, `mount_constants.h`, `nls.h`) come from
-   nfs-utils (with util-linux and glibc code) and are kept unchanged from
-   upstream, so they carry no header. `REUSE.toml` records them as
-   GPL-2.0-or-later, the licence of nfs-utils, which is compatible with the
-   GPLv3 of the whole.
-2. `nfs4/libnfs-raw-nfs4.h` (rpcgen output of the RFC 3530 definitions, as
-   shipped with libnfs) keeps its Internet Society notice; `REUSE.toml` records
-   it as LGPL-2.1-or-later like the rest of libnfs.
+   nfs-utils (the mount code moved there from util-linux, `nfs_mntent.c` is
+   a private copy of the libc mntent routines) and are kept as upstream has
+   them. They have no notice in nfs-utils 2.7.1 either, so they carry none
+   here. `REUSE.toml` records them as GPL-2.0-or-later: util-linux says code
+   without a notice is GPL-2.0-or-later (`README.licensing`), and nfs-utils
+   has 50 files that say "or later" and none that say "version 2 only". That
+   can be combined with the GPLv3 of the whole. (Checked against nfs-utils
+   2.7.1 and util-linux 2.39. `nfs_paths.h` and `nls.h` are identical to
+   nfs-utils 2.7.1; the others are older versions of the upstream files.)
+2. `nfs4/libnfs-raw-nfs4.h` (rpcgen output of the RFC 3530 definitions) is
+   identical to the file in libnfs 5.0.3, keeps its Internet Society notice,
+   and is recorded as BSD-2-Clause: libnfs says its generated
+   `libnfs-raw-<protocol>.[ch]` files are under the simplified BSD licence.
+
+3. `nfs3/nfs3.x` (the XDR description of NFSv3) is the `nfs3_prot.x` of the
+   SFS sources ("$Id: nfs3_prot.x,v 1.17 2002/10/11 kaminsky"), a
+   transcription of RFC 1813. Neither copy has a licence notice (the sibling
+   `sfs_prot.x` of SFS says it is public domain, this one says nothing).
+   `REUSE.toml` records it under the project's licence. Open question: a new
+   transcription from RFC 1813, as was done for `mount.x` and `acl3.x`, would
+   make the origin clean.
 
 ## Machine-readable licensing
 
