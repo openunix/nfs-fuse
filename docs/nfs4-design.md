@@ -156,8 +156,8 @@ Unmount now destroys the libnfs context.
 
 ## 9. Known limitations and weak spots
 
-1. `.` and `..` are missing from listings (servers do not return them in v4).
-2. Writes return `ENOSYS` (should be `EROFS` until Part 2 lands).
+1. ~~`.` and `..` are missing from listings~~ Fixed in W1 (Part 2, section 10).
+2. ~~Writes return `ENOSYS`~~ Writes and file creation now return `EROFS` until W2.
 3. Reads use the anonymous stateid: not spec-ideal, accepted by Linux `nfsd`,
    other servers unverified.
 4. Global lock: one RPC in flight; the lock is a static, so one mount per process.
@@ -227,7 +227,8 @@ Details and file list: `README.libnfs` in the repository root. Summary:
 
 # Part 2: Write support (proposal)
 
-Status: **proposal, nothing implemented.**
+Status: **W1 is implemented on this branch** (section 10); W2 to W4 are still
+proposals and nothing in sections 3, 4, 6 and 7 is implemented.
 
 ## 1. Goals and non-goals
 
@@ -371,7 +372,7 @@ Metadata first because it needs no open state, which de-risks the rest.
 
 | # | Scope | Test |
 |---|---|---|
-| W1 | `mkdir`, `rmdir`, `unlink`, `symlink`, `link`, `rename`, `mknod`, `setattr` (anonymous stateid for truncate); `EROFS`/`ENOSYS` cleanup; `.` and `..` in listings | `t0013`: create/remove/rename trees, attributes, errors |
+| W1 (**done**) | `mkdir`, `rmdir`, `unlink`, `symlink`, `link`, `rename`, `mknod`, `setattr` (anonymous stateid for truncate); `EROFS`/`ENOSYS` cleanup; `.` and `..` in listings | `t0014`: create/remove/rename trees, attributes, errors (the row said `t0013`; that test already exists) |
 | W2 | client ID, lease renewal, open-owner seqid, `OPEN`/`OPEN_CONFIRM`/`CLOSE`, `create`, `open`, `release`, `write` with `FILE_SYNC`, `flush`/`fsync`; name tracking with `GETFH` verification | `t0014`: write/read back, append, truncate, O_EXCL, rename/unlink while open |
 | W3 | `UNSTABLE` + `COMMIT` + verifier resend | `t0015` + fault injection |
 | W4 | restart recovery | `nfsd` restart test |
@@ -389,3 +390,57 @@ and permissions are the first targets.
 3. `FILE_SYNC` first (section 5), or is `UNSTABLE`+`COMMIT` needed from the start?
 4. W1 before W2, as proposed, or the other way round?
 5. Is it worth fixing the NFSv3 missing-`COMMIT` / missing `flush` now, or leave it?
+
+## 10. W1 as built
+
+Everything in the W1 row of section 8, on the branch of this PR. Files:
+`nfs4/hsi_nfs4_rpc.c` (five new COMPOUNDs), `nfs4/hsi_nfs4.c` (attribute
+encoding, the operations, `.`/`..`), `nfs_common/hsi_nfs_inode.c` (device
+numbers), `tests/t0014-nfs4-namespace.sh` (77 checks).
+
+**COMPOUNDs.** As in section 5, each also returns the attributes it changed, so
+the inode cache needs no extra call (a failure to refresh is ignored; it only
+costs a later `GETATTR`):
+
+| Operation | COMPOUND |
+|---|---|
+| `mkdir`, `symlink`, `mknod` (fifo, socket, devices) | `PUTFH dir, CREATE, GETFH, GETATTR(new), PUTFH dir, GETATTR(dir)` |
+| `unlink`, `rmdir` | `LOOKUP`+`GETATTR` for the type, then `PUTFH dir, REMOVE, GETATTR(dir)` |
+| `rename` | `PUTFH src, SAVEFH, PUTFH dst, RENAME, GETATTR(dst), RESTOREFH, GETATTR(src)` |
+| `link` | `PUTFH file, SAVEFH, PUTFH dir, LINK, GETATTR(dir), PUTFH file, GETATTR(file)` |
+| `setattr` | `PUTFH, SETATTR(anonymous stateid), GETATTR` |
+
+`unlink` and `rmdir` cost two round trips because `REMOVE` removes anything and
+a compound cannot branch; the type is needed for `EISDIR`/`ENOTDIR`.
+
+**Decisions made while building** (the open points of section 5):
+
+* *Owner and group strings* are sent as the numeric id (`"1234"`). Linux `nfsd`
+  accepts that when idmapping is off, which is the default for `AUTH_SYS`; with
+  idmapping on, `chown` fails with `NFS4ERR_BADOWNER`, mapped to `EINVAL`.
+  Sending `name@domain` is not done.
+* *Times* use `time_access_set` / `time_modify_set`: server time for
+  `UTIME_NOW`, client time otherwise. The FUSE glue marks an explicit time with
+  both `HSFS_ATTR_ATIME` and `HSFS_ATTR_ATIME_SET` and "now" with the first only;
+  the NFSv3 code treats the first bit as "now" in every case, so `touch -d` sets
+  the server's current time on NFSv3. Not changed here.
+* *`.` and `..`*: a v4 server never lists them. They are added at the start of a
+  listing with cookies far above anything a server uses
+  (`0x7ffffffffffffffe` and `...ff`), and a listing resumed after either one
+  continues from the server's first cookie. In `readdirplus` they carry the
+  directory's own inode (the kernel ignores their attributes).
+* *Regular files.* `create` and `mknod(S_IFREG)` return `EROFS`, and so does
+  `write`, until W2 adds `OPEN`. A file that exists can be read, truncated and
+  have its attributes changed, but not written.
+* *Errors.* New mappings: `BADOWNER`/`BADNAME`/`BADCHAR` to `EINVAL`,
+  `FILE_OPEN` to `EBUSY`. `nfsd` answers a rename of a directory onto a
+  non-empty one with `EEXIST`, the same as the server's own filesystem; POSIX
+  allows `ENOTEMPTY` or `EEXIST`, and the test accepts either.
+
+**Found while testing, outside W1 proper.** Device numbers were never copied
+into the inode (the code that did was in an `#if 0` block), so `stat` showed
+`0:0` for character and block devices on both NFSv3 and NFSv4. Fixed in
+`nfs_common/hsi_nfs_inode.c`.
+
+**Not done in W1:** `setattr` through an open file handle (`fi->fh`) is ignored,
+which is correct until W2; there is no recovery from a server restart (section 6).
