@@ -40,7 +40,7 @@ trap cleanup EXIT
 echo seed > "$EXPORT/seed"
 
 exportfs -o rw,insecure,no_root_squash,fsid=81 "127.0.0.1:$EXPORT" || skip "exportfs failed"
-"$BIN" -o nfsvers=4 "127.0.0.1:$EXPORT" "$MNT"
+"$BIN" -o nfsvers=4,allow_other,default_permissions "127.0.0.1:$EXPORT" "$MNT"
 for _ in $(seq 1 50); do mountpoint -q "$MNT" && break; sleep 0.2; done
 
 n=0; failed=0
@@ -193,6 +193,27 @@ os.write(b, b"z"); os.close(b)' "$M" "$WORK/states.two")
 else
 	echo "ok - (skipped: no /proc/fs/nfsd/clients on this server)"
 fi
+
+# ---- owners of new objects, and hard links (found by pjdfstest) ------------------------
+# Every request goes to the server with one credential, so the client must set
+# the owner of what a user creates.  Needs a user to switch to.
+if id nobody >/dev/null 2>&1 && command -v setpriv >/dev/null; then
+	chmod 777 "$M"
+	as_nobody() { setpriv --reuid=65534 --regid=65534 --clear-groups "$@"; }
+	as_nobody sh -c "cd '$M' && : > o_file && mkdir o_dir && ln -s o_file o_sym && mkfifo o_fifo && python3 -I -c \"import os; os.mknod('o_reg', 0o100644)\""
+	[ "$(stat -c %u:%g "$E/o_file" "$E/o_dir" "$E/o_sym" "$E/o_fifo" "$E/o_reg" | sort -u)" = 65534:65534 ]; ok $? "file, directory, symlink, fifo and mknod'ed file belong to the creating user"
+	[ "$(stat -c %u:%g "$M/o_file")" = 65534:65534 ];                         ok $? "and the mount shows the same owner"
+	as_nobody sh -c "echo mine >> '$M/o_file'" && [ "$(cat "$E/o_file")" = mine ]; ok $? "the owner can write its file"
+	as_nobody chmod 600 "$M/o_file" && [ "$(stat -c %a "$E/o_file")" = 600 ];   ok $? "the owner can chmod its file"
+	as_nobody ln "$M/o_file" "$M/o_hard" && [ "$(stat -c %h "$E/o_file")" = 2 ]; ok $? "a user can hard-link its own file (protected_hardlinks)"
+else
+	echo "ok - (skipped: needs setpriv and the nobody user)"
+fi
+# A hard link replies with an entry, which the kernel counts as a lookup; forgetting it
+# used to trip an assertion and kill the mount.
+echo hl > "$M/hl_a"; ln "$M/hl_a" "$M/hl_b"; ln "$M/hl_a" "$M/hl_c"
+rm -f "$M/hl_a" "$M/hl_b"; [ "$(cat "$M/hl_c")" = hl ] && [ "$(stat -c %h "$M/hl_c")" = 1 ]; ok $? "hard links created and removed"
+echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; sleep 1; mountpoint -q "$M" && [ "$(cat "$M/hl_c")" = hl ]; ok $? "the mount survives the kernel forgetting those inodes"
 
 # ---- a whole tree ------------------------------------------------------------------
 SRC=$(cd "$(dirname "$0")/.." && pwd)

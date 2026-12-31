@@ -396,4 +396,13 @@ static inline unsigned long hsx_fuse_ref_dec(struct hsfs_inode *inode, unsigned 
 	return __sync_sub_and_fetch(&(inode->private), val);
 }
 
+/* Remember who is asking, for the owner of whatever this request creates. */
+static inline void hsx_fuse_set_caller(fuse_req_t req)
+{
+	const struct fuse_ctx *fc = fuse_req_ctx(req);
+
+	hsfs_caller.uid = fc->uid;
+	hsfs_caller.gid = fc->gid;
+}
+
 #endif
