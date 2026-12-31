@@ -26,14 +26,13 @@
 
 #include <errno.h>
 
-#include "libnfs.h"
+#include <nfsc/libnfs.h>
 #include "hsfs.h"
 
 #include "xcommon.h"
 #include "nls.h"
 
 #include "hsfs_nfs.h"
-#include "libnfsi.h"
 #include "hsi_nfs3.h"
 #include "hsi_nfs4.h"
 
@@ -44,7 +43,6 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 {
 	struct nfs_context *nfs;
 	struct nfs_fattr fattr;
-	struct nfs_fhi *root_fh;
 	struct nfs_fh nfh;
 	int err = EX_SYSERR;
 
@@ -75,19 +73,19 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	nfs_set_autoreconnect(nfs, -1);
 
 	/* TODO: Should be a loop for some times and then go background if needed */
-	err = nfs_mount2(nfs, hsfs_opts->hostname, hsfs_opts->hostpath, &fattr);
+	err = hsi_nfs4_mount(nfs, hsfs_opts->hostname, hsfs_opts->hostpath,
+			     &nfh, &fattr);
 	if (err) {
-		err = err < 0 ? EX_SYSERR : EX_FAIL;
-		goto out2;
+		nfs_error(_("%s: mount of %s:%s failed: %s"), progname,
+			  hsfs_opts->hostname, hsfs_opts->hostpath,
+			  strerror(err));
+		err = EX_FAIL;
+		goto out1;
 	}
 
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
 		hsfs_log_fattr(&fattr);
 
-	h4_set_server(hsfs_opts->hostname);
-	root_fh = nfs_get_rootfhi(nfs);
-
-	nfs_copy_fhi(&nfh, root_fh->len, root_fh->val);
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
 		hsfs_log_nfsfh(&nfh);
 

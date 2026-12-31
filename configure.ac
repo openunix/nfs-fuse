@@ -35,7 +35,15 @@ LT_INIT
 AC_CHECK_LIB([fuse3], [fuse_session_mount], [], [AC_MSG_ERROR([You need libfuse3 to run.])])
 AC_CHECK_LIB([tirpc], [clnt_tp_create], [], [AC_MSG_ERROR([You need libtirpc to run.])])
 
-AC_CHECK_LIB([nfs], [rpc_nfs4_compound_async2], [], [AC_MSG_ERROR([You need libnfs 5.0.x to run.])])
+AC_CHECK_LIB([nfs], [rpc_nfs4_compound_async2], [], [AC_MSG_ERROR([You need libnfs 5.0.2 or later.])])
+
+# Only the public API of libnfs is used (the XDR types, rpc_nfs4_compound_async2,
+# the connection calls), so any 5.0.2 or later will do.
+LIBNFS_CFLAGS=`pkg-config libnfs --cflags 2>/dev/null`
+if pkg-config --exists libnfs 2>/dev/null && ! pkg-config --atleast-version=5.0.2 libnfs; then
+	AC_MSG_ERROR([You need libnfs 5.0.2 or later (found `pkg-config --modversion libnfs`).])
+fi
+AC_SUBST(LIBNFS_CFLAGS)
 
 FUSE_CFLAGS=`pkg-config fuse3 --cflags`
 AC_SUBST(FUSE_CFLAGS)
@@ -50,7 +58,6 @@ AC_HEADER_STDBOOL
 
 AC_CHECK_HEADERS([arpa/inet.h fcntl.h libintl.h limits.h memory.h mntent.h netdb.h netinet/in.h paths.h stdlib.h string.h sys/mount.h sys/socket.h sys/time.h syslog.h unistd.h])
 
-# Required by the built-in libnfs
 AC_CHECK_HEADERS([sys/sysmacros.h poll.h utime.h net/if.h sys/statvfs.h])
 
 AC_CHECK_HEADERS([nfsc/libnfs-raw.h])

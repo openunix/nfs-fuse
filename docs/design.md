@@ -6,7 +6,7 @@ and supports NFSv3 (with the Solaris NFS_ACL side protocol) and NFSv4.0.
 
 This document describes how the whole program fits together. The NFSv4 parts
 have their own, more detailed document, [nfs4-design.md](nfs4-design.md); the
-private copy of libnfs is described in [../README.libnfs](../README.libnfs).
+use of libnfs is described in [../README.libnfs](../README.libnfs).
 
 Contents
 
@@ -51,7 +51,7 @@ test that the server's file system cannot do (section 14).
 | Directory | What is in it |
 |---|---|
 | `fuse/` | `hsfs_main.c` (command line, FUSE session, signal handling) and one `hsx_fuse_<op>.c` per FUSE operation. Protocol independent. |
-| `lib/` | `hsfs_nfs.c` (mount and unmount, picks the protocol), `hsfs_inode.c` (the inode cache), and the private libnfs copy (`libnfs-sync.c`, `nfs_v4.c`; `libnfs.c`, `init.c` are not built). |
+| `lib/` | `hsfs_nfs.c` (mount and unmount, picks the protocol), `hsfs_inode.c` (the inode cache). |
 | `nfs_common/` | `hsi_nfs_inode.c`: inode code shared by both protocols (file handle to inode, attribute refresh). |
 | `nfs3/` | NFSv3 client: one `hsi_nfs3_<op>.c` per operation, the mount protocol, NFS_ACL (`acl3.x`, `hsi_acl3.c`), fstab parsing. Uses libtirpc. |
 | `nfs4/` | NFSv4.0 client: `hsi_nfs4.c` (operations, attribute encoding) and `hsi_nfs4_rpc.c/.h` (COMPOUNDs, client ID, open state, lease). Uses libnfs only as a transport. |
@@ -125,9 +125,9 @@ Three ideas shape the design:
    `nfsvers`:
    * NFSv3: `nfs3_do_mount()` asks portmap and mountd for the export's file
      handle and creates the NFS and NFS_ACL clients.
-   * NFSv4: libnfs connects and sends `PUTROOTFH, LOOKUP...`; the private copy
-     returns the root attributes (`nfs_mount2()`), and `hsi_nfs4_fill_super()`
-     builds the super block.
+   * NFSv4: `hsi_nfs4_mount()` connects through libnfs and sends
+     `PUTROOTFH, LOOKUP..., GETFH, GETATTR` (`h4_mount()`), and
+     `hsi_nfs4_fill_super()` builds the super block.
    In both cases the result is a `struct hsfs_super` with the dispatch table
    installed and a root inode.
 3. **FUSE session.** `fuse_session_new`, mount, daemonize, then
@@ -244,7 +244,7 @@ and no `fsync`/`flush` (writes may be `UNSTABLE` without a later `COMMIT`).
 
 `nfs4/`, described in full in [nfs4-design.md](nfs4-design.md). In short:
 
-* **Transport.** libnfs 5.0.3 only sends COMPOUNDs (`rpc_nfs4_compound_async2`);
+* **Transport.** libnfs only sends COMPOUNDs (`rpc_nfs4_compound_async2`);
   none of its NFSv4 file API is used. libnfs and tirpc headers clash, so
   `hsi_nfs4_rpc.c` includes only libnfs headers and `hsi_nfs4.c` only hsfs
   headers; they talk through a plain C interface (`h4_*`, `struct h4_attr`).
@@ -317,10 +317,10 @@ GNU autotools (`./autogen.sh && ./configure && make`).
 |---|---|
 | libfuse3 | the FUSE low-level API |
 | libtirpc | ONC RPC for NFSv3 (and `rpcgen` for the `.x` files) |
-| libnfs **exactly 5.0.3** | NFSv4 transport. The repo also carries a private copy of some libnfs files with local changes ([README.libnfs](../README.libnfs)); the installed library must be 5.0.3 (5.0.2 crashes). |
+| libnfs 5.0.2 or later | NFSv4 transport, public API only ([README.libnfs](../README.libnfs)). |
 | GSSAPI headers | checked at configure time |
 
-CI (`.github/workflows/ubuntu-build.yml`) builds libnfs 5.0.3 from source, starts
+CI (`.github/workflows/ubuntu-build.yml`) builds once with the distribution's libnfs-dev and once with libnfs 5.0.3 from source, starts
 `nfs-kernel-server`, and runs `make check` and `make distcheck`.
 
 ## 14. Testing

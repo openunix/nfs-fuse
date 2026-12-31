@@ -16,8 +16,14 @@ jobs:
       uses: fsfe/reuse-action@v5
 
   build:
-
+    # libnfs: the one of the distribution (5.0.2 on Ubuntu), and 5.0.3 built
+    # from source; only the public API of libnfs is used, any 5.0.2+ will do
+    name: build (libnfs ${{ matrix.libnfs }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        libnfs: [distro, source]
 
     steps:
     - name: install dependency
@@ -26,15 +32,20 @@ jobs:
         sudo apt-get install -y --no-install-recommends \
           libtirpc-dev libfuse3-dev libkrb5-dev \
           cmake nfs-kernel-server nfs-common valgrind
+    - name: libnfs from the distribution
+      if: matrix.libnfs == 'distro'
+      run: sudo apt-get install -y --no-install-recommends libnfs-dev
     - name: Checkout nfs-fuse
       uses: actions/checkout@v4
     - name: Checkout libnfs
+      if: matrix.libnfs == 'source'
       uses: actions/checkout@v4
       with:
         repository: sahlberg/libnfs
         ref: libnfs-5.0.3
         path: libnfs
     - name: Build and install libnfs
+      if: matrix.libnfs == 'source'
       run: |
         mkdir libnfs/build
         cd libnfs/build

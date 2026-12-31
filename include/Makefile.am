@@ -21,8 +21,4 @@ noinst_HEADERS = \
     hsfs/list.h  \
     hsfs/log2.h  \
     hsfs/types.h \
-    libnfs-private.h \
-    libnfs-multithreading.h \
-    slist.h \
-    libnfsi.h \
     nfs_xdr.h

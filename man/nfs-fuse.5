@@ -123,7 +123,7 @@ extended attributes. Other extended attributes are refused with
 .BR ENOTSUP .
 .SS NFSv4.0
 Speaks COMPOUND over a single TCP connection (the transport is libnfs;
-the installed libnfs must be version 5.0.3). The client sets up its own client
+libnfs 5.0.2 or later is needed). The client sets up its own client
 ID and renews its lease while files are open. Opening a file uses an OPEN with
 the name the file was last seen under, checked against the file handle; if that
 is not possible (the name changed) the file is still usable through the

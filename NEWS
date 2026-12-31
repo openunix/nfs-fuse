@@ -1,6 +1,11 @@
 nfs-fuse NEWS -- release notes, newest first.
 
 Unreleased
+  Build
+  * The private copy of libnfs (about 8800 lines) is gone.  The NFSv4 mount is
+    done with public API calls, so any libnfs 5.0.2 or later works, such as the
+    libnfs-dev of Ubuntu and Debian; 5.0.3 is no longer required.  CI builds
+    with both.
   * File handles work within one mount (name_to_handle_at, open_by_handle_at;
     xfstests generic/426, 467), also for NFSv3, where the lookup of "." in a
     file failed.  Handles do not survive an unmount: a FUSE node ID cannot
