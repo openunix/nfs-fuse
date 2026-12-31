@@ -47,5 +47,8 @@ jobs:
       run: sudo -E make -C tests check TESTS=t0019-install.sh NFS_FUSE_TEST_INSTALL=1 VERBOSE=1
       env:
         NFS_FUSE_TEST_INSTALL: 1
+    - name: install check log
+      if: always()
+      run: cat tests/t0019-install.log
     - name: make distcheck
       run: make distcheck VERBOSE=1
