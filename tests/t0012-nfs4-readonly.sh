@@ -7,11 +7,18 @@
 
 skip() { echo "SKIP: $*"; exit 77; }
 
+# become root if we can (CI runs as an unprivileged user with passwordless sudo)
+if [ "$(id -u)" != 0 ] && command -v sudo >/dev/null && sudo -n true 2>/dev/null; then
+	exec sudo -n "$0" "$@"
+fi
 [ "$(id -u)" = 0 ]            || skip "needs root"
 [ -c /dev/fuse ]              || skip "no /dev/fuse"
 command -v fusermount3 >/dev/null || skip "no fusermount3"
 command -v exportfs >/dev/null    || skip "no exportfs (nfs-utils)"
-systemctl is-active --quiet nfs-server 2>/dev/null || skip "nfs-server is not running"
+# the unit is nfs-server on RHEL and nfs-kernel-server on Debian/Ubuntu
+systemctl is-active --quiet nfs-server 2>/dev/null ||
+systemctl is-active --quiet nfs-kernel-server 2>/dev/null ||
+	skip "no NFS server running (nfs-server / nfs-kernel-server)"
 
 BIN=$(cd "$(dirname "$0")/../fuse" && pwd)/nfs-fuse
 [ -x "$BIN" ] || skip "nfs-fuse is not built"
