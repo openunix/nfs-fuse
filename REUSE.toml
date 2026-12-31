@@ -33,16 +33,6 @@ precedence = "override"
 SPDX-FileCopyrightText = "The nfs-utils, util-linux and glibc authors"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
-# rpcgen output of the RFC 3530 definitions, identical to libnfs 5.0.3.  libnfs
-# says its generated libnfs-raw-<protocol>.[ch] files are under the simplified
-# BSD licence (COPYING of libnfs).  The file keeps the Internet Society notice
-# of the RFC.
-[[annotations]]
-path = "nfs4/libnfs-raw-nfs4.h"
-precedence = "override"
-SPDX-FileCopyrightText = "The Internet Society (1998-2002)"
-SPDX-License-Identifier = "BSD-2-Clause"
-
 # The XDR description of NFS version 3 (nfs3.x), from the nfs3_prot.x of the SFS
 # sources ("$Id: nfs3_prot.x,v 1.17 2002/10/11 kaminsky"), which in turn
 # transcribes the protocol of RFC 1813.  Neither the SFS copy nor this one has a

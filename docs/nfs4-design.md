@@ -15,8 +15,7 @@ Section numbers refer to the part they are in.
 
 ## 1. Why not just use libnfs' NFSv4 API
 
-The project depends on libnfs 5.0.3, and `lib/nfs_v4.c` is an imported copy of
-its NFSv4 client. Every operation there takes a **path** and re-walks it from the
+The project depends on libnfs, which has an NFSv4 client of its own (`nfs_v4.c`). Every operation there takes a **path** and re-walks it from the
 root (`nfs4_lookup_path_async`, 25 call sites). FUSE's low-level API works on
 **inodes**: `lookup(parent_ino, name)`, `readdir(dir_ino, cookie)`,
 `getattr(ino)`. There is no "(parent handle, name)" call, so a FUSE filesystem
@@ -130,16 +129,18 @@ only for non-zero cookies.
 
 ## 7. Mount integration
 
-`hsfs_do_mount()` (lib/hsfs_nfs.c) still uses libnfs `nfs_mount2()` to connect
-and to learn the root file handle; the rest moved into `hsi_nfs4_fill_super()`:
+`hsfs_do_mount()` (lib/hsfs_nfs.c) calls `hsi_nfs4_mount()`, which connects
+through libnfs and learns the root file handle with one COMPOUND (`h4_mount()`);
+the rest is `hsi_nfs4_fill_super()`:
 
 * selects v4 (`sb->version`, `sop`, `nops`), keeps the libnfs context in `sb->private`;
 * defaults like v3: `acregmin/max` 3/60, `acdirmin/max` 30/60, `namlen` 255
   (replaced by the server's `maxname` at the first `statfs`), block size from
   `hsfs_block_size()`, `rsize`/`wsize` from the server limits clamped to
   4 KiB..128 KiB;
-* **fetches the root attributes with its own GETATTR** instead of using the
-  `nfs_fattr` libnfs' mount call fills, and builds the root inode from them.
+* **gets the root attributes from the mount COMPOUND** (`GETATTR` after
+  `GETFH`, decoded by our own `decode_attrs()`), and builds the root inode from
+  them.
 
 Before this, a v4 mount that got past `-f` (fake mount) dereferenced
 `sb->sop == NULL`. The old `t0011` test only passed because it stops before that.
@@ -171,46 +172,36 @@ Unmount now destroys the libnfs context.
    returns nothing (`find` sees only `.`), while subdirectories list fine. NFSv4
    does not have this problem.
 
-## 10. The libnfs copy, and how it is built
+## 10. libnfs: no private copy any more, and how it is built
 
-Details and file list: `README.libnfs` in the repository root. Summary:
+Details: `README.libnfs` in the repository root. Summary:
 
-* **What is copied.** Nine files from libnfs 5.0.3 (commit `64c22dc`), with
-  upstream's paths kept: `lib/nfs_v4.c`, `lib/libnfs-sync.c`, `lib/libnfs.c`,
-  `lib/init.c`, `include/libnfs-private.h`, `include/libnfs-multithreading.h`,
-  `include/slist.h`, `nfs/libnfs-raw-nfs.h`, `nfs4/libnfs-raw-nfs4.h`. Six are
-  byte-identical to the tag.
-* **What we changed.** About 190 lines in three files, all for the mount path:
-  `nfs4_mount_async2()` and `nfs4_dec_getattr()` in `nfs_v4.c`, `nfs_mount2()`
-  and `try_mount()` in `libnfs-sync.c`, and one rename in `libnfs-private.h`.
-  They return the root file handle and attributes, which the public API does not.
-* **What is built.** Only `nfs_v4.c` and `libnfs-sync.c`, into `libnfsi.a`
-  (`lib/Makefile.am`). The rest of libnfs (RPC layer, XDR, NFSv3) comes from the
-  installed library, linked with `-lnfs`; `configure.ac` checks for
-  `rpc_nfs4_compound_async2`.
-* **Consequence: the installed library must be exactly 5.0.3.** The copied code
-  uses libnfs' private structures (`struct rpc_context`, `struct nfs_context`).
-  Building against Ubuntu's libnfs 5.0.2 compiles and links, then every NFSv4
-  mount segfaults at start (tried in a CI branch, PR #2, closed). So CI builds
-  the 5.0.3 tag from source.
-* **CI changes this needed.** Building libnfs 5.0.3 on current `ubuntu-latest`
-  needs `-DCMAKE_POLICY_VERSION_MINIMUM=3.5` (CMake 4) and
-  `-DCMAKE_C_FLAGS="-include sys/uio.h"` (newer gcc rejects the implicit
-  `writev`). The workflow also starts `nfs-kernel-server` before `make check`,
+* **History.** Until 0.3.4 the tree held a copy of nine libnfs 5.0.3 files
+  (commit `64c22dc`), changed (about 190 lines) so that the NFSv4 mount returns
+  the root file handle and attributes, which the public API does not. Only
+  `nfs_v4.c` and `libnfs-sync.c` were built (`libnfsi.a`). They used libnfs'
+  private structures (`struct rpc_context`, `struct nfs_context`), so the
+  installed library had to be exactly 5.0.3: with Ubuntu's 5.0.2 every NFSv4
+  mount segfaulted at start (PR #2, closed), and CI built the 5.0.3 tag from
+  source (CMake 4 and a newer gcc needed `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`
+  and `-include sys/uio.h`).
+* **Now.** Nothing of libnfs is copied. The mount is `h4_mount()` in
+  `hsi_nfs4_rpc.c`: `rpc_connect_async()` to port 2049, then `PUTROOTFH`,
+  `LOOKUP` for each component of the export path, `GETFH`, `GETATTR`, sent with
+  `rpc_nfs4_compound_async2()` like every other request. About 8800 lines are
+  gone. Everything is compiled against the installed headers
+  (`<nfsc/libnfs-raw-nfs4.h>`), so the XDR types always match the library;
+  `configure.ac` takes the flags from `pkg-config libnfs` and wants 5.0.2 or
+  later. Tested with 5.0.2 and 5.0.3.
+* **CI.** Builds twice: with the distribution's `libnfs-dev`, and with the 5.0.3
+  tag built from source. It also starts `nfs-kernel-server` before `make check`,
   and `make check` / `make distcheck` run with `VERBOSE=1`.
 * **Tests in CI.** t0012 accepts `nfs-server` or `nfs-kernel-server`, and
   re-runs itself under `sudo -n` when not root. Running it in CI exposed that
   the fattr debug log printed nanoseconds without zero padding, which made t0011
   fail about one run in ten; fixed with `%09ld`.
-* **Not synced with upstream, on purpose.** A trial three-way merge to 8.1.0
-  gave 5 conflicts (4 in `nfs_v4.c`, 1 in `libnfs-sync.c`); 198 upstream commits
-  touch these files; and 8.x expects newer versions of files we do not copy, so
-  it would also force a newer installed libnfs. The gain (NFSv4.1/4.2, Kerberos)
-  is not needed by the NFSv4.0 client.
-* **Direction.** The mount handshake in `nfs_v4.c` is the main thing keeping
-  libnfs in the build. Part 2 needs our own client-ID state anyway (its
-  section 4); replacing libnfs' transport and mount with our own is the way to
-  drop the dependency, and is not proposed in this document.
+* **Not synced with upstream.** Nothing to sync now. libnfs 8.x (NFSv4.1/4.2,
+  Kerberos) is not needed by the NFSv4.0 client; issue #37 is about NFSv4.1/4.2.
 
 ## 11. Decision log
 
@@ -219,8 +210,8 @@ Details and file list: `README.libnfs` in the repository root. Summary:
 | libnfs as transport only | path-based libnfs API; another library | see 1 |
 | Table of function pointers per mount | `if (version == 4)` in every handler | one place to extend; v3 untouched |
 | Two translation units split on the XDR clash | `#define` tricks to rename types | fragile; the split also gives a clean interface |
-| Own GETATTR for the root | trust libnfs' `fattr` | its `valid` bits are not set the way the inode layer expects, and it was never exercised |
-| Keep the libnfs 5.0.3 copy, do not sync to 8.x | merge to 8.1.0; distro `libnfs-dev` | see 10: private structs tie it to one exact version; 8.x gains nothing for v4.0 |
+| Own GETATTR for the root | trust libnfs' `fattr` | its `valid` bits are not set the way the inode layer expects, and it was never exercised (now part of `h4_mount()`) |
+| Drop the libnfs copy, mount with public API calls | keep the 5.0.3 copy; merge to 8.1.0 | see 10: private structs tied the build to exactly 5.0.3; `h4_mount()` is 60 lines |
 | Anonymous stateid for reads | `OPEN` by remembered name | state is deferred to Part 2 where writes force it |
 
 ---
@@ -255,8 +246,8 @@ Non-goals (deliberately later)
   layer. Calls are serialized by one lock (one connection, libnfs' event loop
   is not thread safe).
 * Reads use the **anonymous stateid**; no open state exists.
-* libnfs' mount code established a client ID (`SETCLIENTID` + confirm) but
-  **never renews its lease**. We cannot rely on it for anything that holds state.
+* (Historical: libnfs' own mount code established a client ID but never
+  renewed its lease, so we never relied on it. The mount no longer uses it.)
 * `write`, `create`, ... are `NULL` in `hsi_nfs4_ops`, so they return `ENOSYS`.
 * Not registered in `hsfs_oper` at all: `flush`, `fsync`, `releasedir`,
   `fsyncdir`, `getlk`/`setlk`. The NFSv3 write path sends `UNSTABLE` writes and
@@ -286,7 +277,7 @@ for other servers it degrades to `ESTALE`. This is a known limit until 4.1.
 
 * **Client ID.** Establish our own (`SETCLIENTID`, `SETCLIENTID_CONFIRM`) when
   the first state is needed, instead of reaching into libnfs' private structs
-  (we pin libnfs 5.0.3, but its layout is not our API). Needed again for recovery.
+  (their layout is not our API; since 0.3.5 we use none). Needed again for recovery.
 * **Lease.** Read `lease_time` (attr 10). A renew thread sends `RENEW` every
   lease/2 **only while open state exists**; it takes the same RPC lock, so it
   also keeps the lease alive when the mount is idle. Any other successful

@@ -54,7 +54,7 @@ void hsfs_log_super(struct hsfs_super *sb)
 }
 
 #if 0
-#include "libnfs.h"
+#include <nfsc/libnfs.h>
 #include "hsfs.h"
 
 int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,

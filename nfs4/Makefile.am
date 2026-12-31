@@ -1,4 +1,4 @@
-AM_CPPFLAGS = $(FUSE_CFLAGS) -I$(top_srcdir)/include -I$(top_srcdir) -I/usr/include/nfsc
+AM_CPPFLAGS = $(FUSE_CFLAGS) -I$(top_srcdir)/include -I$(top_srcdir) $(LIBNFS_CFLAGS)
 
 AM_CFLAGS = -Wall -Wextra
 

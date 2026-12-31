@@ -166,6 +166,28 @@ static void connect_cb(struct rpc_context *rpc, int status, void *data,
 	*result = status == RPC_STATUS_SUCCESS ? 1 : -1;
 }
 
+/* One attempt to connect to the server; 0, or EIO after @secs seconds. */
+static int connect_once(struct rpc_context *rpc, const char *host, int secs)
+{
+	int result = 0;
+	time_t until = time(NULL) + secs;
+
+	if (rpc_connect_async(rpc, host, NFS4_PORT, connect_cb, &result) != 0)
+		return EIO;
+	while (!result && time(NULL) < until) {
+		struct pollfd pfd;
+		int revents;
+
+		pfd.fd = rpc_get_fd(rpc);
+		pfd.events = rpc_which_events(rpc);
+		pfd.revents = 0;
+		revents = poll(&pfd, 1, NFS4_POLL_MS) < 0 ? -1 : pfd.revents;
+		if (rpc_service(rpc, revents) < 0)
+			break;
+	}
+	return result > 0 ? 0 : EIO;
+}
+
 static int reconnect(struct rpc_context *rpc)
 {
 	time_t deadline = time(NULL) + NFS4_RECONNECT_S;
@@ -174,27 +196,8 @@ static int reconnect(struct rpc_context *rpc)
 		return EIO;
 	rpc_disconnect(rpc, "reconnecting");
 	for (;;) {
-		int result = 0;
-
-		if (rpc_connect_async(rpc, server_host, NFS4_PORT, connect_cb,
-				      &result) == 0) {
-			time_t until = time(NULL) + 10;
-
-			while (!result && time(NULL) < until) {
-				struct pollfd pfd;
-				int revents;
-
-				pfd.fd = rpc_get_fd(rpc);
-				pfd.events = rpc_which_events(rpc);
-				pfd.revents = 0;
-				revents = poll(&pfd, 1, NFS4_POLL_MS) < 0 ?
-					  -1 : pfd.revents;
-				if (rpc_service(rpc, revents) < 0)
-					break;
-			}
-			if (result > 0)
-				return 0;
-		}
+		if (connect_once(rpc, server_host, 10) == 0)
+			return 0;
 		rpc_disconnect(rpc, "connect failed");
 		if (time(NULL) >= deadline)
 			return EIO;
@@ -1525,4 +1528,57 @@ int h4_commit(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 		return err;
 	memcpy(verf, p.verf, H4_VERF_SIZE);
 	return 0;
+}
+
+/*
+ * Connect and find the file handle of @export: PUTROOTFH, LOOKUP of each path
+ * component, GETFH, GETATTR.  Uses nothing but the public libnfs API, so any
+ * libnfs 5.0.2 or later will do.
+ */
+int h4_mount(struct nfs_context *nfs, const char *host, const char *export,
+	     const uint32_t bm[2], struct h4_attr *out)
+{
+	struct rpc_context *rpc = nfs_get_rpc_context(nfs);
+	char *path = strdup(export), *save = NULL, *comp;
+	nfs_argop4 *op;
+	unsigned int n = 0, max = 3;
+	int err;
+
+	memset(out, 0, sizeof(*out));
+	if (!path)
+		return ENOMEM;
+	for (const char *p = path; *p; p++)
+		if (*p == '/')
+			max++;
+	op = calloc(max + 1, sizeof(*op));
+	if (!op) {
+		free(path);
+		return ENOMEM;
+	}
+	err = connect_once(rpc, host, 30);
+	if (err) {
+		rpc_disconnect(rpc, "connect failed");
+		goto out;
+	}
+	op[n++].argop = OP_PUTROOTFH;
+	for (comp = strtok_r(path, "/", &save); comp;
+	     comp = strtok_r(NULL, "/", &save)) {
+		if (!strcmp(comp, "."))
+			continue;
+		if (!strcmp(comp, "..")) {
+			op[n++].argop = OP_LOOKUPP;
+			continue;
+		}
+		op[n].argop = OP_LOOKUP;
+		op[n].nfs_argop4_u.oplookup.objname.utf8string_len = strlen(comp);
+		op[n].nfs_argop4_u.oplookup.objname.utf8string_val = comp;
+		n++;
+	}
+	op[n++].argop = OP_GETFH;
+	op_getattr(&op[n++], bm);
+	err = compound(nfs, op, n, h_attr, out);
+out:
+	free(op);
+	free(path);
+	return err;
 }

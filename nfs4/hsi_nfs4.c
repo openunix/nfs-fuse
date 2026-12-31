@@ -429,6 +429,30 @@ static int get_attrs(struct hsfs_inode *inode, const uint32_t bm[2],
 	return err;
 }
 
+int hsi_nfs4_mount(struct nfs_context *nfs, const char *host,
+		   const char *export, struct nfs_fh *root,
+		   struct nfs_fattr *fattr)
+{
+	struct h4_attr raw;
+	struct nfs4_attrs a;
+	int err;
+
+	h4_set_server(host);
+	err = h4_mount(nfs, host, export, bm_attr, &raw);
+	if (err)
+		return err;
+	memset(&a, 0, sizeof(a));
+	err = decode_attrs(&raw, &a);
+	if (!err && !a.have_fh)
+		err = EIO;
+	if (!err) {
+		*root = a.fh;
+		*fattr = a.fattr;
+	}
+	h4_attr_free(&raw);
+	return err;
+}
+
 static int hsi_nfs4_getattr(struct hsfs_inode *inode, struct stat *st)
 {
 	struct nfs4_attrs a;

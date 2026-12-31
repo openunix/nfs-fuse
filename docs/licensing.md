@@ -13,9 +13,6 @@ sources, it is not legal advice.
 
 | Files | Origin | Terms |
 |---|---|---|
-| `lib/libnfs*.c`, `lib/init.c`, `lib/nfs_v4.c`, `include/libnfs-*.h`, `include/slist.h` | libnfs, Ronnie Sahlberg (see `README.libnfs`) | LGPL-2.1-or-later |
-| `nfs/libnfs-raw-nfs.h` | libnfs | BSD 2-clause |
-| `nfs4/libnfs-raw-nfs4.h` | libnfs, derived from RFC 3530 | the IETF Trust text of the RFC |
 | `nfs3/fstab.c`, `nfs3/nfs_mntent.c`, `include/fstab.h`, `include/nfs_mntent.h`, `include/nfs_paths.h`, `include/mount_constants.h`, `utils/mount/parse_dev.*` | nfs-utils (`README.nfs-utils`) | GPL-2.0-or-later |
 | `contrib/pjdfstest-c`, `contrib/pjdfstest-rust`, `contrib/xfstests` | git submodules, test suites only | their own licences; never built into or shipped with nfs-fuse |
 
@@ -65,12 +62,7 @@ Kept as they are:
    can be combined with the GPLv3 of the whole. (Checked against nfs-utils
    2.7.1 and util-linux 2.39. `nfs_paths.h` and `nls.h` are identical to
    nfs-utils 2.7.1; the others are older versions of the upstream files.)
-2. `nfs4/libnfs-raw-nfs4.h` (rpcgen output of the RFC 3530 definitions) is
-   identical to the file in libnfs 5.0.3, keeps its Internet Society notice,
-   and is recorded as BSD-2-Clause: libnfs says its generated
-   `libnfs-raw-<protocol>.[ch]` files are under the simplified BSD licence.
-
-3. `nfs3/nfs3.x` (the XDR description of NFSv3) is the `nfs3_prot.x` of the
+2. `nfs3/nfs3.x` (the XDR description of NFSv3) is the `nfs3_prot.x` of the
    SFS sources ("$Id: nfs3_prot.x,v 1.17 2002/10/11 kaminsky"), a
    transcription of RFC 1813. Neither copy has a licence notice (the sibling
    `sfs_prot.x` of SFS says it is public domain, this one says nothing).

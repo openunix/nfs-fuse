@@ -175,6 +175,11 @@ int h4_reclaim(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 int h4_state_lost(void);
 int h4_state_old(void);
 
+/* Connect to @host and look up @export from the root; *@out has its file
+ * handle and the attributes @bm. */
+int h4_mount(struct nfs_context *nfs, const char *host, const char *export,
+	     const uint32_t bm[2], struct h4_attr *out);
+
 /* PUTFH, CLOSE.  A stateid of an older generation is already gone: success. */
 int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	     const struct h4_stateid *sid, uint32_t gen);

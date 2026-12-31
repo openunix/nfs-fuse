@@ -20,7 +20,7 @@ nfs_fuse_LDFLAGS = -Wl,-u,nfs3_do_mount -Wl,-u,nfs3_do_unmount \
 nfs_fuse_LDADD = libhsx_fuse.a $(top_builddir)/nfs3/libhsi_nfs3.a \
 	$(top_builddir)/nfs4/libhsi_nfs4.a \
 	$(top_builddir)/lib/libhsfs.a $(top_builddir)/nfs_common/libhsi_nfsc.a \
-	$(top_builddir)/utils/libmount.a $(top_builddir)/lib/libnfsi.a
+	$(top_builddir)/utils/libmount.a
 nfs_fuse_SOURCES = xcommon.c hsfs_main.c hsfs_ops.c
 
 noinst_LIBRARIES = libhsx_fuse.a

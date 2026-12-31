@@ -1,106 +1,37 @@
 README.libnfs
 =============
 
-nfs-fuse carries a private copy of part of libnfs.  This file records what was
-copied, what was changed, and why.  Keep it up to date when the copy changes.
+nfs-fuse uses libnfs (https://github.com/sahlberg/libnfs, Ronnie Sahlberg) as
+the transport of NFSv4 and needs libnfs 5.0.2 or later.  It carries no code of
+libnfs any more.
 
-Upstream
---------
+What is used (the public API only; headers <nfsc/libnfs.h>, <nfsc/libnfs-raw.h>,
+<nfsc/libnfs-raw-nfs4.h>)
+---------------------------------------------------------------------------
 
-  https://github.com/sahlberg/libnfs, tag libnfs-5.0.3
-  Imported by commit 64c22dc ("Import nfs_v4 files from libnfs 5.0.3 as
-  internal lib", 2024-10-12), keeping upstream's directory layout.
-  Copyright of these files: Ronnie Sahlberg and the libnfs contributors
-  (LGPL-2.1+; see the file headers).
+  nfs4/hsi_nfs4_rpc.c   nfs_init_context(), nfs_get_rpc_context(),
+                        rpc_connect_async(), rpc_disconnect(), rpc_service(),
+                        rpc_which_events(), rpc_get_fd(),
+                        rpc_nfs4_compound_async2(), and the XDR types of
+                        the NFSv4 COMPOUND (nfs_argop4, COMPOUND4res, ...)
+  lib/hsfs_nfs.c        nfs_init_context(), nfs_set_version(),
+                        nfs_set_autoreconnect(), nfs_get_readmax(),
+                        nfs_get_writemax(), nfs_destroy_context()
 
-Files
------
+The NFSv4 mount (connect, PUTROOTFH, LOOKUP of the export path, GETFH, GETATTR)
+is h4_mount() in nfs4/hsi_nfs4_rpc.c.  NFSv3 does not use libnfs.
 
-Identical to libnfs 5.0.3 (checked with diff against the tag):
+History
+-------
 
-  lib/libnfs.c                    not built (see below)
-  lib/init.c                      not built
-  include/libnfs-multithreading.h
-  include/slist.h
-  nfs/libnfs-raw-nfs.h
-  nfs4/libnfs-raw-nfs4.h
+Until release 0.3.4 the tree held a private copy of lib/nfs_v4.c,
+lib/libnfs-sync.c and some headers of libnfs 5.0.3 (commit 64c22dc, "Import
+nfs_v4 files from libnfs 5.0.3 as internal lib"), changed to return the root
+attributes of a mount.  It used libnfs's private structures, so it had to be
+built against exactly 5.0.3: with the 5.0.2 of Ubuntu every NFSv4 mount
+crashed (tried in PR #2).  The mount is now done with public API calls, the
+copy is gone (about 8800 lines), and a distribution's libnfs-dev can be used.
+Look at those commits for the old files.
 
-Changed locally (everything else in the file is still 5.0.3):
-
-  lib/nfs_v4.c   (+131 lines, commit 427abf2)
-      - includes "nfs_xdr.h"
-      - new nfs4_dec_getattr(): decodes the root GETATTR reply into a
-        struct nfs_fattr
-      - new nfs4_mount_async2(): the NFSv4 mount, which returns the root
-        attributes to the caller
-      - nfs4_mount_1_cb() ends in nfs4_getattr_cb() so the mount reply
-        carries the root attributes
-  lib/libnfs-sync.c   (commits 0d83d84 and 427abf2)
-      - try_mount(): synchronous mount that does not return attributes;
-        used by the fake/debug mount in fuse/hsfs_ops.c (0d83d84, added
-        with the "nfsvers" / "vers" command line support)
-      - nfs_mount2(): synchronous mount that fills a struct nfs_fattr
-        (427abf2)
-      - mount_cb() copies the struct nfs_fattr out to the caller (427abf2)
-      - includes "libnfsi.h"
-  include/libnfs-private.h   (commit 427abf2)
-      - nfs4_mount_async() is declared as nfs4_mount_async2()
-
-Written here, not from libnfs:
-
-  include/libnfsi.h
-
-Why a copy
-----------
-
-The mount path needs the root file handle and attributes, which the public
-libnfs API does not return.  nfs4_mount_async2() and nfs_mount2() add that.
-Because they use libnfs private structures (struct rpc_context,
-struct nfs_context, libnfs-private.h), they have to be built against exactly
-the libnfs version they were copied from.
-
-What is built
--------------
-
-lib/Makefile.am builds only nfs_v4.c and libnfs-sync.c, into libnfsi.a.
-Everything else in the list above is there for its headers or for reference.
-The rest of libnfs (the RPC layer, NFSv3, XDR) comes from the installed
-library, so the installed libnfs must be 5.0.3.  CI builds that tag from
-source.
-
-  Do not use a distribution libnfs-dev.  Ubuntu ships 5.0.2, and with it every
-  NFSv4 mount segfaults, because the private structure layouts differ.
-  (Tried in PR #2, closed.)
-
-Where libnfs is used
---------------------
-
-  nfs4/hsi_nfs4_rpc.c   NFSv4 transport through the public API:
-                        rpc_nfs4_compound_async2(), rpc_service(),
-                        rpc_which_events(), rpc_get_fd(), rpc_context
-  lib/hsfs_nfs.c        NFSv4 mount and unmount, through nfs_mount2()
-  fuse/hsfs_ops.c       fake/debug mount, through try_mount()
-  configure.ac          checks for rpc_nfs4_compound_async2 in -lnfs
-
-NFSv3 does not use libnfs.
-
-Syncing with upstream
----------------------
-
-Not done, on purpose.  A trial three-way merge (base 5.0.3, theirs 8.1.0,
-ours the files above) gave 4 conflicts in lib/nfs_v4.c and 1 in
-lib/libnfs-sync.c.  198 upstream commits touch these files, and 8.x expects
-newer versions of lib/pdu.c, lib/socket.c, lib/nfs_v3.c and the public
-headers, which we do not copy.  So a sync also means raising the installed
-libnfs to the same version, and re-testing the mount path.  The gain (NFSv4.1
-and 4.2, Kerberos work) is not needed by the NFSv4.0 client.
-
-If it is ever done: merge per file with
-  git merge-file <ours> <5.0.3 version> <new version>
-raise the CI libnfs tag in .github/workflows/ubuntu-build.yml, and check that
-rpc_nfs4_compound_async2 still exists.
-
-To see what has changed locally, compare against the tag:
-
-  git clone https://github.com/sahlberg/libnfs
-  git -C libnfs show libnfs-5.0.3:lib/nfs_v4.c | diff - lib/nfs_v4.c
+The ABI of libnfs is not stable: the XDR types are compiled into nfs-fuse, so
+build it against the libnfs it runs with.
