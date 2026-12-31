@@ -91,6 +91,10 @@ struct nfs_inode{
 	unsigned long attrtimeo;
 	struct hsfs_inode hsfs_inode;
 	uint64_t cookieverf;
+	/* NFSv4: where this inode was last seen, to OPEN it by name */
+	uint8_t pfh[128];
+	uint32_t pfhlen;		/* 0: not known */
+	char *pname;
 };
 
 /*

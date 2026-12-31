@@ -32,4 +32,7 @@ int hsi_nfs4_fill_super(struct hsfs_super *sb, struct nfs_context *nfs,
 			const struct nfs_fh *rootfh, uint64_t readmax,
 			uint64_t writemax);
 
+/** Stop the background state (lease renewal) of the NFSv4 mount. */
+void hsi_nfs4_shutdown(void);
+
 #endif /* _HSI_NFS4_H_ */

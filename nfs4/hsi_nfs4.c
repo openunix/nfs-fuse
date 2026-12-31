@@ -14,7 +14,9 @@
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
+#include <pthread.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +29,10 @@
 #include "hsi_nfs4.h"
 #include "hsi_nfs4_rpc.h"
 #include <hsfs/err.h>
+
+static void refresh_from(struct hsfs_inode *inode, struct h4_attr *raw);
+static void note_name(struct hsfs_inode *child, struct hsfs_inode *parent,
+		      const char *name);
 
 #define NFS4_NFS(sb)	((struct nfs_context *)(sb)->private)
 
@@ -451,6 +457,7 @@ static int hsi_nfs4_lookup(struct hsfs_inode *parent, struct hsfs_inode **new,
 	child = hsi_nfs_fhget(sb, &a.fh, &a.fattr);
 	if (IS_ERR(child))
 		return -PTR_ERR(child);
+	note_name(child, parent, name);
 	*new = child;
 	return 0;
 }
@@ -493,19 +500,363 @@ static int hsi_nfs4_access(struct hsfs_inode *inode, int mask)
 	return ((want & supported) & ~granted) ? EACCES : 0;
 }
 
+/* ---- open state ------------------------------------------------------------- */
+
+/*
+ * The open state of one file.  All opens of a file by our single open-owner
+ * share one stateid whose seqid grows with every OPEN, and a server answers
+ * OLD_STATEID to an older seqid, so the opens of a file share one record that
+ * always holds the newest stateid.  The file is CLOSEd with the last release.
+ */
+struct h4_ostate {
+	struct h4_ostate *next;
+	uint8_t fh[128];
+	uint32_t fhlen;
+	struct h4_stateid sid;
+	uint32_t gen;		/* client generation the stateid belongs to */
+	int refs;
+};
+
+/* What fi->fh points to for a file opened through hsi_nfs4_open() / create. */
+struct h4_file {
+	struct h4_ostate *os;	/* NULL: no OPEN state, anonymous stateid */
+	uint32_t access;	/* H4_ACCESS_* this open asked for */
+};
+
+static struct h4_ostate *ostates;
+static pthread_mutex_t ostate_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Attach a new open of the file @fh/@fhlen, whose OPEN returned @res. */
+static struct h4_file *file_new(const struct nfs_fh *fh,
+				const struct h4_open_res *r, uint32_t access)
+{
+	struct h4_file *f = calloc(1, sizeof(*f));
+	struct h4_ostate *os;
+
+	if (!f || fh->size > sizeof(os->fh)) {
+		free(f);
+		return NULL;
+	}
+	f->access = access;
+	pthread_mutex_lock(&ostate_lock);
+	for (os = ostates; os; os = os->next)
+		if (os->gen == r->gen && os->fhlen == fh->size &&
+		    !memcmp(os->fh, fh->data, fh->size))
+			break;
+	if (!os) {
+		os = calloc(1, sizeof(*os));
+		if (!os) {
+			pthread_mutex_unlock(&ostate_lock);
+			free(f);
+			return NULL;
+		}
+		memcpy(os->fh, fh->data, fh->size);
+		os->fhlen = fh->size;
+		os->gen = r->gen;
+		os->sid = r->sid;
+		os->next = ostates;
+		ostates = os;
+	} else if (r->sid.seqid > os->sid.seqid) {
+		os->sid = r->sid;
+	}
+	os->refs++;
+	f->os = os;
+	pthread_mutex_unlock(&ostate_lock);
+	return f;
+}
+
+/* Where each inode was last seen, so that OPEN can use (parent, name). */
+static pthread_mutex_t name_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void note_name(struct hsfs_inode *child, struct hsfs_inode *parent,
+		      const char *name)
+{
+	struct nfs_inode *ni = NFS_I(child);
+	struct nfs_fh *pfh = NFS_FH(parent);
+
+	if (!strcmp(name, ".") || !strcmp(name, "..") || S_ISDIR(child->i_mode))
+		return;
+	pthread_mutex_lock(&name_lock);
+	if (!ni->pname || strcmp(ni->pname, name) ||
+	    ni->pfhlen != pfh->size || memcmp(ni->pfh, pfh->data, pfh->size)) {
+		char *copy = strdup(name);
+
+		if (copy && pfh->size <= sizeof(ni->pfh)) {
+			free(ni->pname);
+			ni->pname = copy;
+			memcpy(ni->pfh, pfh->data, pfh->size);
+			ni->pfhlen = pfh->size;
+		} else {
+			free(copy);
+		}
+	}
+	pthread_mutex_unlock(&name_lock);
+}
+
+/* A copy of the remembered parent handle and name; 0 if there is none. */
+static int get_name(struct hsfs_inode *inode, uint8_t *pfh, uint32_t *pfhlen,
+		    char **name)
+{
+	struct nfs_inode *ni = NFS_I(inode);
+	int ok = 0;
+
+	pthread_mutex_lock(&name_lock);
+	if (ni->pname && ni->pfhlen) {
+		*name = strdup(ni->pname);
+		memcpy(pfh, ni->pfh, ni->pfhlen);
+		*pfhlen = ni->pfhlen;
+		ok = *name != NULL;
+	}
+	pthread_mutex_unlock(&name_lock);
+	return ok;
+}
+
+static uint32_t access_of(int flags)
+{
+	switch (flags & O_ACCMODE) {
+	case O_WRONLY:	return H4_ACCESS_WRITE;
+	case O_RDWR:	return H4_ACCESS_READ | H4_ACCESS_WRITE;
+	default:	return H4_ACCESS_READ;
+	}
+}
+
+static struct h4_file *file_of(uint64_t fh)
+{
+	return (struct h4_file *)(uintptr_t)fh;
+}
+
+/* The stateid to use for I/O needing @need: *@sid is filled in and the result
+ * is @sid, or NULL for the anonymous stateid.  *@err is set when the file's
+ * state was lost. */
+static const struct h4_stateid *file_sid(struct h4_file *f, uint32_t need,
+					 struct h4_stateid *sid, int *err)
+{
+	*err = 0;
+	if (!f || !f->os)
+		return NULL;
+	if (f->os->gen != h4_client_gen()) {
+		*err = EIO;	/* the server forgot our opens */
+		return NULL;
+	}
+	if (!(f->access & need))
+		return NULL;
+	pthread_mutex_lock(&ostate_lock);
+	*sid = f->os->sid;
+	pthread_mutex_unlock(&ostate_lock);
+	return sid;
+}
+
+static struct h4_file *file_anon(uint32_t access)
+{
+	struct h4_file *f = calloc(1, sizeof(*f));
+
+	if (f)
+		f->access = access;
+	return f;
+}
+
+static void hsi_nfs4_release(struct hsfs_inode *inode, uint64_t fh);
+
+/* Drop one reference to @os; the last one closes the file on the server. */
+static void ostate_put(struct nfs_context *nfs, struct h4_ostate *os)
+{
+	struct h4_ostate **pp;
+	struct h4_stateid sid;
+	uint8_t fh[128];
+	uint32_t fhlen, gen;
+
+	pthread_mutex_lock(&ostate_lock);
+	if (--os->refs > 0) {
+		pthread_mutex_unlock(&ostate_lock);
+		return;
+	}
+	for (pp = &ostates; *pp != os; pp = &(*pp)->next)
+		;
+	*pp = os->next;
+	sid = os->sid;
+	gen = os->gen;
+	fhlen = os->fhlen;
+	memcpy(fh, os->fh, fhlen);
+	pthread_mutex_unlock(&ostate_lock);
+	free(os);
+	h4_close(nfs, fh, fhlen, &sid, gen);
+}
+
+/* An OPEN we do not want to keep (it opened some other file than expected). */
+static void drop_open(struct hsfs_super *sb, const struct h4_open_res *res,
+		      const struct nfs_fh *fh)
+{
+	struct h4_file *f;
+
+	if (!fh) {
+		h4_close(NFS4_NFS(sb), res->obj.fh, res->obj.fhlen, &res->sid,
+			 res->gen);
+		return;
+	}
+	/* go through the shared record: that file may be open already */
+	f = file_new(fh, res, 0);
+	if (f) {
+		ostate_put(NFS4_NFS(sb), f->os);
+		free(f);
+	}
+}
+
+/* The kernel passes O_TRUNC down to open (atomic_o_trunc): do the truncation
+ * here, with the stateid just obtained. */
+static int open_truncate(struct hsfs_inode *inode, struct h4_file *f, int flags)
+{
+	struct hsfs_iattr at;
+	struct h4_sattr sa;
+	struct h4_attr raw;
+	struct h4_stateid tmp;
+	const struct h4_stateid *sid;
+	int err;
+
+	if (!(flags & O_TRUNC))
+		return 0;
+	memset(&at, 0, sizeof(at));
+	at.valid = HSFS_ATTR_SIZE;
+	at.size = 0;
+	err = encode_sattr(&sa, &at);
+	if (err)
+		return err;
+	sid = file_sid(f, H4_ACCESS_WRITE, &tmp, &err);
+	if (err)
+		return err;
+	err = h4_setattr_sid(NFS4_NFS(inode->sb), FHARGS(inode), sid, &sa,
+			     bm_attr, &raw);
+	if (err)
+		return err;
+	refresh_from(inode, &raw);
+	return 0;
+}
+
+static int hsi_nfs4_open(struct hsfs_inode *inode, int flags, uint64_t *fhp)
+{
+	struct hsfs_super *sb = inode->sb;
+	uint32_t access = access_of(flags);
+	uint8_t pfh[128];
+	uint32_t pfhlen;
+	char *name = NULL;
+	struct h4_open_res res;
+	struct nfs4_attrs a;
+	struct h4_file *f = NULL;
+	int err;
+
+	if (!get_name(inode, pfh, &pfhlen, &name))
+		goto anonymous;		/* never seen under a name */
+
+	err = h4_open(NFS4_NFS(sb), pfh, pfhlen, name, access, H4_NOCREATE,
+		      NULL, bm_attr, &res);
+	free(name);
+	if (err == ENOENT || err == ESTALE)
+		goto anonymous;		/* the name is stale (renamed, removed) */
+	if (err)
+		return err;
+
+	/* The name may now belong to another file: check it is ours. */
+	memset(&a, 0, sizeof(a));
+	if (decode_attrs(&res.obj, &a) || !a.have_fh ||
+	    a.fh.size != NFS_FH(inode)->size ||
+	    memcmp(a.fh.data, NFS_FH(inode)->data, a.fh.size)) {
+		/* drop the open we just made of the other file */
+		drop_open(sb, &res, a.have_fh ? &a.fh : NULL);
+		h4_attr_free(&res.obj);
+		goto anonymous;
+	}
+	nfs4_refresh(inode, &a.fattr);
+	h4_attr_free(&res.obj);
+	f = file_new(NFS_FH(inode), &res, access);
+	if (!f) {
+		h4_close(NFS4_NFS(sb), FHARGS(inode), &res.sid, res.gen);
+		return ENOMEM;
+	}
+	err = open_truncate(inode, f, flags);
+	if (err) {
+		hsi_nfs4_release(inode, (uint64_t)(uintptr_t)f);
+		return err;
+	}
+	*fhp = (uint64_t)(uintptr_t)f;
+	return 0;
+
+anonymous:
+	f = file_anon(access);
+	if (!f)
+		return ENOMEM;
+	err = open_truncate(inode, f, flags);
+	if (err) {
+		free(f);
+		return err;
+	}
+	*fhp = (uint64_t)(uintptr_t)f;
+	return 0;
+}
+
+static void hsi_nfs4_release(struct hsfs_inode *inode, uint64_t fh)
+{
+	struct h4_file *f = file_of(fh);
+
+	if (!f)
+		return;
+	if (f->os)
+		ostate_put(NFS4_NFS(inode->sb), f->os);
+	free(f);
+}
+
 static int hsi_nfs4_read(struct hsfs_rw_info *rw)
 {
+	struct h4_stateid tmp;
+	const struct h4_stateid *sid;
 	uint32_t n = 0;
 	int err, eof = 0;
 
 	rw->ret_count = 0;
 	rw->eof = 0;
-	err = h4_read(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), rw->rw_off,
-		      rw->rw_size, rw->data.data_val, &n, &eof);
+	sid = file_sid(file_of(rw->fh), H4_ACCESS_READ, &tmp, &err);
+	if (err)
+		return err;
+	err = h4_read(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), sid,
+		      rw->rw_off, rw->rw_size, rw->data.data_val, &n, &eof);
 	if (err)
 		return err;
 	rw->ret_count = n;
 	rw->eof = eof;
+	return 0;
+}
+
+/* Writes go out FILE_SYNC: stable when the call returns, so fsync has nothing
+ * to do.  (UNSTABLE + COMMIT is milestone W3.) */
+static int hsi_nfs4_write(struct hsfs_rw_info *rw)
+{
+	struct h4_file *f = file_of(rw->fh);
+	struct h4_stateid tmp;
+	const struct h4_stateid *sid;
+	struct h4_attr post;
+	uint32_t n = 0, len;
+	int err;
+
+	rw->ret_count = 0;
+	if (f && !(f->access & H4_ACCESS_WRITE))
+		return EBADF;
+	sid = file_sid(f, H4_ACCESS_WRITE, &tmp, &err);
+	if (err)
+		return err;
+	len = rw->rw_size < rw->inode->sb->wsize ? rw->rw_size :
+	      (uint32_t)rw->inode->sb->wsize;
+	err = h4_write(NFS4_NFS(rw->inode->sb), FHARGS(rw->inode), sid,
+		       rw->rw_off, rw->data.data_val, len, bm_attr, &n, &post);
+	if (err)
+		return err;
+	refresh_from(rw->inode, &post);
+	if (n == 0)
+		return EIO;	/* never loop on a server that takes nothing */
+	rw->ret_count = n;
+	return 0;
+}
+
+static int hsi_nfs4_fsync(struct hsfs_inode *inode _U_, uint64_t fh _U_,
+			  int datasync _U_)
+{
 	return 0;
 }
 
@@ -589,6 +940,10 @@ static int hsi_nfs4_symlink(struct hsfs_inode *parent, struct hsfs_inode **new,
 	return inode_from(parent->sb, &obj, new);
 }
 
+static int hsi_nfs4_create_open(struct hsfs_inode *parent,
+				struct hsfs_inode **new, const char *name,
+				mode_t mode, int flags, uint64_t *fhp);
+
 static int hsi_nfs4_mknod(struct hsfs_inode *parent, struct hsfs_inode **new,
 			  const char *name, mode_t mode, dev_t rdev)
 {
@@ -601,9 +956,16 @@ static int hsi_nfs4_mknod(struct hsfs_inode *parent, struct hsfs_inode **new,
 	case S_IFCHR:	type = NF4CHR; break;
 	case S_IFBLK:	type = NF4BLK; break;
 	case S_IFREG:
-	case 0:
-		/* a regular file needs OPEN(CREATE); not implemented yet */
-		return EROFS;
+	case 0: {
+		/* a regular file is OPEN(CREATE), then closed again */
+		uint64_t fh;
+		int err = hsi_nfs4_create_open(parent, new, name, mode,
+					       O_WRONLY | O_EXCL, &fh);
+
+		if (!err)
+			hsi_nfs4_release(*new, fh);
+		return err;
+	}
 	default:
 		return EINVAL;
 	}
@@ -706,18 +1068,50 @@ static int hsi_nfs4_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr,
 	return 0;
 }
 
-/* Until OPEN state exists there is no way to create or write a file. */
-static int hsi_nfs4_create(struct hsfs_inode *parent _U_,
-			   struct hsfs_inode **new, const char *name _U_,
-			   mode_t mode _U_)
+/* Create (and open) a regular file with OPEN(CREATE). */
+static int hsi_nfs4_create_open(struct hsfs_inode *parent,
+				struct hsfs_inode **new, const char *name,
+				mode_t mode, int flags, uint64_t *fhp)
 {
-	*new = NULL;
-	return EROFS;
-}
+	uint32_t access = access_of(flags);
+	struct hsfs_iattr at;
+	struct h4_sattr sa;
+	struct h4_open_res res;
+	struct h4_file *f;
+	int err;
 
-static int hsi_nfs4_write(struct hsfs_rw_info *rw _U_)
-{
-	return EROFS;
+	*new = NULL;
+	memset(&at, 0, sizeof(at));
+	at.valid = HSFS_ATTR_MODE;
+	at.mode = mode & 07777;
+	if ((flags & O_TRUNC) && !(flags & O_EXCL)) {
+		at.valid |= HSFS_ATTR_SIZE;	/* UNCHECKED: truncate if it exists */
+		at.size = 0;
+	}
+	err = encode_sattr(&sa, &at);
+	if (err)
+		return err;
+	err = h4_open(NFS4_NFS(parent->sb), FHARGS(parent), name, access,
+		      (flags & O_EXCL) ? H4_CREATE_GUARDED : H4_CREATE_UNCHECKED,
+		      &sa, bm_attr, &res);
+	if (err)
+		return err;
+	refresh_from(parent, &res.dir);
+	err = inode_from(parent->sb, &res.obj, new);
+	if (err) {
+		/* no handle to track it by; the lease will expire it */
+		return err;
+	}
+	f = file_new(NFS_FH(*new), &res, access);
+	if (!f) {
+		h4_close(NFS4_NFS(parent->sb), FHARGS(*new), &res.sid, res.gen);
+		hsfs_iput(*new);
+		*new = NULL;
+		return ENOMEM;
+	}
+	note_name(*new, parent, name);
+	*fhp = (uint64_t)(uintptr_t)f;
+	return 0;
 }
 
 /* ---- READDIR ----------------------------------------------------------- */
@@ -859,6 +1253,7 @@ static int do_readdir(struct hsfs_inode *parent, unsigned int count,
 					err = -PTR_ERR(child);
 					goto fail;
 				}
+				note_name(child, parent, c->name);
 			} else {
 				/* The server did not return a handle. */
 				err = hsi_nfs4_lookup(parent, &child, c->name);
@@ -904,8 +1299,10 @@ const struct hsfs_nfs_ops hsi_nfs4_ops = {
 	.readdir_plus	= hsi_nfs4_readdir_plus,
 	.read		= hsi_nfs4_read,
 	.write		= hsi_nfs4_write,
-	/* TODO: .open/.release with real OPEN state, then write and create */
-	.create		= hsi_nfs4_create,
+	.open		= hsi_nfs4_open,
+	.release	= hsi_nfs4_release,
+	.create_open	= hsi_nfs4_create_open,
+	.fsync		= hsi_nfs4_fsync,
 	.mkdir		= hsi_nfs4_mkdir,
 	.mknod		= hsi_nfs4_mknod,
 	.symlink	= hsi_nfs4_symlink,
@@ -920,6 +1317,11 @@ static struct hsfs_super_ops hsi_nfs4_sop = {
 	.destroy_inode	= nfs_destroy_inode,
 	.setattr	= hsi_nfs4_setattr,
 };
+
+void hsi_nfs4_shutdown(void)
+{
+	h4_state_shutdown();
+}
 
 int hsi_nfs4_fill_super(struct hsfs_super *sb, struct nfs_context *nfs,
 			const struct nfs_fh *rootfh, uint64_t readmax,

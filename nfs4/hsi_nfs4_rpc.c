@@ -8,11 +8,13 @@
 #endif
 
 #include <errno.h>
+#include <stdio.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -76,6 +78,15 @@ static int status_to_errno(int status)
 	case NFS4ERR_BADNAME:
 	case NFS4ERR_BADCHAR:		return EINVAL;
 	case NFS4ERR_FILE_OPEN:		return EBUSY;
+	case NFS4ERR_OPENMODE:		return EBADF;
+	case NFS4ERR_LOCKED:		return EAGAIN;
+	/* state lost: the open file is dead (the caller decides what to do) */
+	case NFS4ERR_STALE_CLIENTID:
+	case NFS4ERR_EXPIRED:
+	case NFS4ERR_STALE_STATEID:
+	case NFS4ERR_BAD_STATEID:
+	case NFS4ERR_OLD_STATEID:
+	case NFS4ERR_BAD_SEQID:		return EIO;
 	default:			return EIO;
 	}
 }
@@ -121,17 +132,33 @@ static int wait_for_reply(struct rpc_context *rpc, struct sync_call *c)
 	return 0;
 }
 
-/* Send @ops, wait for the reply and run @handler on it. */
-static int compound(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
-		    handler_t handler, void *priv)
+/*
+ * Send @ops, wait for the reply and run @handler on it.  With @retry, DELAY
+ * and GRACE are retried here.  Operations that carry an open-owner sequence
+ * id do not retry: each attempt consumes a sequence id, so the caller has to
+ * rebuild the request.  *@nfs_status gets the nfsstat4 of the COMPOUND, or -1
+ * when no reply was received (the outcome is then unknown).
+ */
+static int compound_ex(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
+		       handler_t handler, void *priv, int retry,
+		       int *nfs_status)
 {
 	struct rpc_context *rpc = nfs_get_rpc_context(nfs);
 	COMPOUND4args args;
 	int tries, err = EIO;
+	size_t hint = 4096;
 
+	if (nfs_status)
+		*nfs_status = -1;
 	memset(&args, 0, sizeof(args));
 	args.argarray.argarray_len = n;
 	args.argarray.argarray_val = ops;
+
+	/* libnfs sizes the request buffer from this hint: a WRITE's payload
+	 * must be counted in, or the encoder fails (writes over ~3.5 KB). */
+	for (unsigned int i = 0; i < n; i++)
+		if (ops[i].argop == OP_WRITE)
+			hint += ops[i].nfs_argop4_u.opwrite.data.data_len;
 
 	pthread_mutex_lock(&rpc_lock);
 	for (tries = 0; tries < NFS4_RETRIES; tries++) {
@@ -144,7 +171,7 @@ static int compound(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 		c->handler = handler;
 		c->priv = priv;
 
-		if (rpc_nfs4_compound_async2(rpc, sync_cb, &args, c, 0) != 0) {
+		if (rpc_nfs4_compound_async2(rpc, sync_cb, &args, c, hint) != 0) {
 			free(c);
 			err = EIO;
 			break;
@@ -161,8 +188,10 @@ static int compound(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 			free(c);
 			break;
 		}
-		if (c->nfs_status == NFS4ERR_DELAY ||
-		    c->nfs_status == NFS4ERR_GRACE) {
+		if (nfs_status)
+			*nfs_status = c->nfs_status;
+		if (retry && (c->nfs_status == NFS4ERR_DELAY ||
+			      c->nfs_status == NFS4ERR_GRACE)) {
 			err = EAGAIN;
 			free(c);
 			usleep(200 * 1000);
@@ -174,6 +203,12 @@ static int compound(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
 	}
 	pthread_mutex_unlock(&rpc_lock);
 	return err;
+}
+
+static int compound(struct nfs_context *nfs, nfs_argop4 *ops, unsigned int n,
+		    handler_t handler, void *priv)
+{
+	return compound_ex(nfs, ops, n, handler, priv, 1, NULL);
 }
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -190,6 +225,15 @@ static void op_getattr(nfs_argop4 *op, const uint32_t bm[2])
 	op->argop = OP_GETATTR;
 	op->nfs_argop4_u.opgetattr.attr_request.bitmap4_len = 2;
 	op->nfs_argop4_u.opgetattr.attr_request.bitmap4_val = (uint32_t *)bm;
+}
+
+static void set_stateid(stateid4 *to, const struct h4_stateid *sid)
+{
+	memset(to, 0, sizeof(*to));
+	if (sid) {
+		to->seqid = sid->seqid;
+		memcpy(to->other, sid->other, sizeof(to->other));
+	}
 }
 
 static nfs_resop4 *res_find(COMPOUND4res *res, int op)
@@ -383,8 +427,8 @@ static int h_read(COMPOUND4res *res, void *priv)
 }
 
 int h4_read(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
-	    uint64_t offset, uint32_t count, void *buf, uint32_t *nread,
-	    int *eof)
+	    const struct h4_stateid *sid, uint64_t offset, uint32_t count,
+	    void *buf, uint32_t *nread, int *eof)
 {
 	struct read_res r = { buf, count, 0, 0 };
 	nfs_argop4 op[2];
@@ -392,8 +436,8 @@ int h4_read(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 
 	op_putfh(&op[0], fh, fhlen);
 	op[1].argop = OP_READ;
-	/* Anonymous stateid: seqid 0, other all zeros. */
-	memset(&op[1].nfs_argop4_u.opread.stateid, 0, sizeof(stateid4));
+	/* No stateid given: the anonymous one, seqid 0 and other all zeros. */
+	set_stateid(&op[1].nfs_argop4_u.opread.stateid, sid);
 	op[1].nfs_argop4_u.opread.offset = offset;
 	op[1].nfs_argop4_u.opread.count = count;
 	err = compound(nfs, op, 2, h_read, &r);
@@ -637,9 +681,9 @@ int h4_link(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	return run_multi(nfs, op, n, dir, file, NULL, 2);
 }
 
-int h4_setattr(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
-	       const struct h4_sattr *sa, const uint32_t bm[2],
-	       struct h4_attr *out)
+int h4_setattr_sid(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+		   const struct h4_stateid *sid, const struct h4_sattr *sa,
+		   const uint32_t bm[2], struct h4_attr *out)
 {
 	nfs_argop4 op[3];
 	SETATTR4args *a;
@@ -647,11 +691,514 @@ int h4_setattr(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
 	op_putfh(&op[0], fh, fhlen);
 	op[1].argop = OP_SETATTR;
 	a = &op[1].nfs_argop4_u.opsetattr;
-	memset(a, 0, sizeof(*a));		/* the anonymous stateid */
+	memset(a, 0, sizeof(*a));
+	set_stateid(&a->stateid, sid);		/* NULL: the anonymous stateid */
 	a->obj_attributes.attrmask.bitmap4_len = 2;
 	a->obj_attributes.attrmask.bitmap4_val = (uint32_t *)sa->mask;
 	a->obj_attributes.attr_vals.attrlist4_len = sa->vlen;
 	a->obj_attributes.attr_vals.attrlist4_val = (char *)sa->vals;
 	op_getattr(&op[2], bm);
 	return run_multi(nfs, op, 3, out, NULL, NULL, 1);
+}
+
+int h4_setattr(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	       const struct h4_sattr *sa, const uint32_t bm[2],
+	       struct h4_attr *out)
+{
+	return h4_setattr_sid(nfs, fh, fhlen, NULL, sa, bm, out);
+}
+
+/* ---- client ID, open-owner and open state ------------------------------- */
+
+#define NFS4_DEFAULT_LEASE	90
+
+static struct {
+	pthread_mutex_t lock;		/* also serializes seqid operations */
+	pthread_cond_t cond;
+	int have_client;
+	uint64_t clientid;
+	char confirm[8];
+	uint32_t lease;
+	uint32_t gen;			/* bumped when the client ID is replaced */
+	uint32_t owner_gen;		/* bumped when the open-owner is replaced */
+	uint32_t seqid;			/* next open-owner sequence id */
+	unsigned int nopen;		/* open files of this generation */
+	int thread_running, stop;
+	pthread_t thread;
+	struct nfs_context *nfs;
+	unsigned int counter;
+} st = { .lock = PTHREAD_MUTEX_INITIALIZER, .cond = PTHREAD_COND_INITIALIZER };
+
+uint32_t h4_client_gen(void)
+{
+	uint32_t g;
+
+	pthread_mutex_lock(&st.lock);
+	g = st.gen;
+	pthread_mutex_unlock(&st.lock);
+	return g;
+}
+
+/*
+ * Does an error leave the open-owner sequence id unused?  RFC 7530 section
+ * 9.1.7: the id is used by every reply except these.  (DELAY and GRACE are
+ * replies like any other: the server has already looked at the sequence id.)
+ */
+static int seqid_unused(int nfs_status)
+{
+	switch (nfs_status) {
+	case NFS4ERR_STALE_CLIENTID:
+	case NFS4ERR_STALE_STATEID:
+	case NFS4ERR_BAD_STATEID:
+	case NFS4ERR_BAD_SEQID:
+	case NFS4ERR_BADZDR:
+	case NFS4ERR_RESOURCE:
+	case NFS4ERR_NOFILEHANDLE:
+	case NFS4ERR_MOVED:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+/* Account for one seqid-carrying call, with st.lock held. */
+static void seqid_done(int nfs_status)
+{
+	if (nfs_status < 0) {
+		/* no reply: the server may or may not have used it.  The only
+		 * safe way on is a new open-owner (seqid 0 again). */
+		st.owner_gen++;
+		st.seqid = 0;
+	} else if (nfs_status == NFS4ERR_BAD_SEQID) {
+		st.owner_gen++;
+		st.seqid = 0;
+	} else if (!seqid_unused(nfs_status)) {
+		st.seqid++;
+	}
+}
+
+static int h_setclientid(COMPOUND4res *res, void *priv)
+{
+	nfs_resop4 *ro = res_find(res, OP_SETCLIENTID);
+	SETCLIENTID4resok *ok;
+
+	if (!ro)
+		return EIO;
+	ok = &ro->nfs_resop4_u.opsetclientid.SETCLIENTID4res_u.resok4;
+	st.clientid = ok->clientid;
+	memcpy(st.confirm, ok->setclientid_confirm, sizeof(st.confirm));
+	(void)priv;
+	return 0;
+}
+
+static int h_lease(COMPOUND4res *res, void *priv)
+{
+	struct h4_attr tmp;
+	uint32_t *lease = priv;
+	int err = h_attr(res, &tmp);
+
+	if (err)
+		return err;
+	if (tmp.vlen >= 4) {
+		uint32_t v;
+
+		memcpy(&v, tmp.vals, 4);
+		*lease = ntohl(v);
+	}
+	h4_attr_free(&tmp);
+	return 0;
+}
+
+/* Establish a client ID, with st.lock held.  @fh is any file handle of the
+ * mount, used to read the lease time. */
+static int client_setup(struct nfs_context *nfs, const uint8_t *fh,
+			uint32_t fhlen)
+{
+	static const uint32_t bm_lease[2] = { 1U << 10, 0 };
+	char host[64] = "";
+	char idstr[160];
+	struct timespec ts;
+	nfs_argop4 op[2];
+	SETCLIENTID4args *a;
+	uint32_t lease = 0;
+	struct h4_attr dummy;
+	int err;
+
+	clock_gettime(CLOCK_REALTIME, &ts);
+	gethostname(host, sizeof(host) - 1);
+	snprintf(idstr, sizeof(idstr), "nfs-fuse/%s/%d/%ld.%09ld/%u", host,
+		 (int)getpid(), (long)ts.tv_sec, ts.tv_nsec, st.counter++);
+
+	memset(op, 0, sizeof(op));
+	op[0].argop = OP_SETCLIENTID;
+	a = &op[0].nfs_argop4_u.opsetclientid;
+	memcpy(a->client.verifier, &ts.tv_nsec, 4);
+	memcpy(a->client.verifier + 4, &ts.tv_sec, 4);
+	a->client.id.id_len = strlen(idstr);
+	a->client.id.id_val = idstr;
+	/* no callback path: the server will not offer delegations */
+	a->callback.cb_program = 0;
+	a->callback.cb_location.r_netid = "tcp";
+	a->callback.cb_location.r_addr = "0.0.0.0.0.0";
+	a->callback_ident = 0;
+	err = compound(nfs, op, 1, h_setclientid, NULL);
+	if (err)
+		return err;
+
+	memset(op, 0, sizeof(op));
+	op[0].argop = OP_SETCLIENTID_CONFIRM;
+	op[0].nfs_argop4_u.opsetclientid_confirm.clientid = st.clientid;
+	memcpy(op[0].nfs_argop4_u.opsetclientid_confirm.setclientid_confirm,
+	       st.confirm, sizeof(st.confirm));
+	err = compound(nfs, op, 1, NULL, NULL);
+	if (err)
+		return err;
+
+	lease = NFS4_DEFAULT_LEASE;
+	op_putfh(&op[0], fh, fhlen);
+	op_getattr(&op[1], bm_lease);
+	if (compound(nfs, op, 2, h_lease, &lease))
+		lease = NFS4_DEFAULT_LEASE;
+	(void)dummy;
+	st.lease = lease < 4 ? 4 : lease;
+	st.have_client = 1;
+	st.owner_gen++;
+	st.seqid = 0;
+	st.nopen = 0;
+	return 0;
+}
+
+/* The client ID is gone (expired, or the server restarted): every stateid we
+ * hold is dead.  New opens set up a new one. */
+static void client_lost(void)
+{
+	if (st.have_client)
+		st.gen++;
+	st.have_client = 0;
+	st.nopen = 0;
+}
+
+static void *renew_thread(void *arg)
+{
+	(void)arg;
+	pthread_mutex_lock(&st.lock);
+	while (!st.stop) {
+		struct timespec until;
+		int wait = (int)(st.lease / 2);
+
+		clock_gettime(CLOCK_REALTIME, &until);
+		until.tv_sec += wait < 2 ? 2 : wait;
+		pthread_cond_timedwait(&st.cond, &st.lock, &until);
+		if (st.stop)
+			break;
+		if (st.have_client && st.nopen > 0) {
+			nfs_argop4 op[1];
+			struct nfs_context *nfs = st.nfs;
+			uint64_t cid = st.clientid;
+			uint32_t gen = st.gen;
+			int status = 0;
+
+			memset(op, 0, sizeof(op));
+			op[0].argop = OP_RENEW;
+			op[0].nfs_argop4_u.oprenew.clientid = cid;
+			pthread_mutex_unlock(&st.lock);
+			compound_ex(nfs, op, 1, NULL, NULL, 1, &status);
+			pthread_mutex_lock(&st.lock);
+			if (gen == st.gen &&
+			    (status == NFS4ERR_EXPIRED ||
+			     status == NFS4ERR_STALE_CLIENTID))
+				client_lost();
+		}
+	}
+	pthread_mutex_unlock(&st.lock);
+	return NULL;
+}
+
+void h4_state_shutdown(void)
+{
+	pthread_mutex_lock(&st.lock);
+	st.stop = 1;
+	pthread_cond_broadcast(&st.cond);
+	if (st.thread_running) {
+		pthread_mutex_unlock(&st.lock);
+		pthread_join(st.thread, NULL);
+		pthread_mutex_lock(&st.lock);
+		st.thread_running = 0;
+	}
+	st.stop = 0;
+	st.have_client = 0;
+	st.nopen = 0;
+	pthread_mutex_unlock(&st.lock);
+}
+
+static void start_renewer(struct nfs_context *nfs)
+{
+	st.nfs = nfs;
+	if (!st.thread_running &&
+	    pthread_create(&st.thread, NULL, renew_thread, NULL) == 0)
+		st.thread_running = 1;
+}
+
+/* ---- OPEN, OPEN_CONFIRM, CLOSE ----------------------------------------- */
+
+struct open_priv {
+	struct multi_res m;
+	struct h4_open_res *res;
+	uint32_t rflags;
+};
+
+static int h_open(COMPOUND4res *res, void *priv)
+{
+	struct open_priv *p = priv;
+	nfs_resop4 *ro = res_find(res, OP_OPEN);
+	OPEN4resok *ok;
+	int err = h_multi(res, &p->m);
+
+	if (err)
+		return err;
+	if (!ro)
+		return EIO;
+	ok = &ro->nfs_resop4_u.opopen.OPEN4res_u.resok4;
+	p->res->sid.seqid = ok->stateid.seqid;
+	memcpy(p->res->sid.other, ok->stateid.other, sizeof(p->res->sid.other));
+	p->rflags = ok->rflags;
+	return 0;
+}
+
+static int h_confirm(COMPOUND4res *res, void *priv)
+{
+	struct h4_stateid *sid = priv;
+	nfs_resop4 *ro = res_find(res, OP_OPEN_CONFIRM);
+	stateid4 *s;
+
+	if (!ro)
+		return EIO;
+	s = &ro->nfs_resop4_u.opopen_confirm.OPEN_CONFIRM4res_u.resok4.open_stateid;
+	sid->seqid = s->seqid;
+	memcpy(sid->other, s->other, sizeof(sid->other));
+	return 0;
+}
+
+static void set_owner(open_owner4 *o, char *buf, size_t size)
+{
+	int n = snprintf(buf, size, "nfs-fuse-owner/%d/%u/%u", (int)getpid(),
+			 st.gen, st.owner_gen);
+
+	o->clientid = st.clientid;
+	o->owner.owner_len = (u_int)n;
+	o->owner.owner_val = buf;
+}
+
+/* with st.lock held */
+static int open_confirm(struct nfs_context *nfs, const uint8_t *fh,
+			uint32_t fhlen, struct h4_stateid *sid)
+{
+	nfs_argop4 op[2];
+	OPEN_CONFIRM4args *a;
+	int err, status;
+
+	memset(op, 0, sizeof(op));
+	op_putfh(&op[0], fh, fhlen);
+	op[1].argop = OP_OPEN_CONFIRM;
+	a = &op[1].nfs_argop4_u.opopen_confirm;
+	set_stateid(&a->open_stateid, sid);
+	a->seqid = st.seqid;
+	err = compound_ex(nfs, op, 2, h_confirm, sid, 0, &status);
+	seqid_done(status);
+	if (!err)
+		return 0;
+	return err == EAGAIN ? EIO : err;
+}
+
+int h4_open(struct nfs_context *nfs, const uint8_t *dirfh, uint32_t dirfhlen,
+	    const char *name, uint32_t access, enum h4_create_mode create,
+	    const struct h4_sattr *sa, const uint32_t bm[2],
+	    struct h4_open_res *res)
+{
+	int attempt, err = EIO;
+	int reset_done = 0;
+
+	memset(res, 0, sizeof(*res));
+	pthread_mutex_lock(&st.lock);
+	for (attempt = 0; attempt < 30; attempt++) {
+		char ownbuf[64];
+		nfs_argop4 op[6];
+		OPEN4args *a;
+		struct open_priv p;
+		unsigned int n = 0;
+		int status;
+
+		if (!st.have_client) {
+			err = client_setup(nfs, dirfh, dirfhlen);
+			if (err)
+				break;
+		}
+		memset(op, 0, sizeof(op));
+		memset(&p, 0, sizeof(p));
+		op_putfh(&op[n++], dirfh, dirfhlen);
+		op[n].argop = OP_OPEN;
+		a = &op[n].nfs_argop4_u.opopen;
+		a->seqid = st.seqid;
+		a->share_access = access;
+		a->share_deny = 0;
+		set_owner(&a->owner, ownbuf, sizeof(ownbuf));
+		if (create == H4_NOCREATE) {
+			a->openhow.opentype = OPEN4_NOCREATE;
+		} else {
+			createhow4 *how = &a->openhow.openflag4_u.how;
+
+			a->openhow.opentype = OPEN4_CREATE;
+			how->mode = create == H4_CREATE_GUARDED ? GUARDED4 : UNCHECKED4;
+			how->createhow4_u.createattrs.attrmask.bitmap4_len = 2;
+			how->createhow4_u.createattrs.attrmask.bitmap4_val = (uint32_t *)sa->mask;
+			how->createhow4_u.createattrs.attr_vals.attrlist4_len = sa->vlen;
+			how->createhow4_u.createattrs.attr_vals.attrlist4_val = (char *)sa->vals;
+		}
+		a->claim.claim = CLAIM_NULL;
+		set_name(&a->claim.open_claim4_u.file, name);
+		n++;
+		op[n++].argop = OP_GETFH;
+		op_getattr(&op[n++], bm);
+		if (create != H4_NOCREATE) {
+			op_putfh(&op[n++], dirfh, dirfhlen);
+			op_getattr(&op[n++], bm);
+		}
+		p.m.slot[0] = &res->obj;
+		p.m.slot[1] = create != H4_NOCREATE ? &res->dir : NULL;
+		p.m.n = create != H4_NOCREATE ? 2 : 1;
+		p.res = res;
+
+		memset(&res->obj, 0, sizeof(res->obj));
+		memset(&res->dir, 0, sizeof(res->dir));
+		err = compound_ex(nfs, op, n, h_open, &p, 0, &status);
+		seqid_done(status);
+		if (err) {
+			h4_attr_free(&res->obj);
+			h4_attr_free(&res->dir);
+		}
+
+		if (status == NFS4ERR_DELAY || status == NFS4ERR_GRACE) {
+			usleep(200 * 1000);
+			continue;
+		}
+		if ((status == NFS4ERR_STALE_CLIENTID ||
+		     status == NFS4ERR_EXPIRED) && !reset_done) {
+			client_lost();
+			reset_done = 1;
+			continue;
+		}
+		if (status == NFS4ERR_BAD_SEQID && !reset_done) {
+			reset_done = 1;
+			continue;	/* seqid_done() started a new open-owner */
+		}
+		if (err)
+			break;
+
+		res->gen = st.gen;
+		st.nopen++;
+		if (p.rflags & 0x2 /* OPEN4_RESULT_CONFIRM */) {
+			err = open_confirm(nfs, res->obj.fh, res->obj.fhlen,
+					   &res->sid);
+			if (err) {
+				st.nopen--;
+				h4_attr_free(&res->obj);
+				h4_attr_free(&res->dir);
+				break;
+			}
+		}
+		start_renewer(nfs);
+		break;
+	}
+	pthread_mutex_unlock(&st.lock);
+	return err;
+}
+
+int h4_close(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	     const struct h4_stateid *sid, uint32_t gen)
+{
+	int attempt, err = 0;
+
+	pthread_mutex_lock(&st.lock);
+	if (gen != st.gen || !st.have_client) {
+		pthread_mutex_unlock(&st.lock);
+		return 0;		/* the state is gone with the client ID */
+	}
+	if (st.nopen)
+		st.nopen--;
+	for (attempt = 0; attempt < 30; attempt++) {
+		nfs_argop4 op[2];
+		CLOSE4args *a;
+		int status;
+
+		memset(op, 0, sizeof(op));
+		op_putfh(&op[0], fh, fhlen);
+		op[1].argop = OP_CLOSE;
+		a = &op[1].nfs_argop4_u.opclose;
+		a->seqid = st.seqid;
+		set_stateid(&a->open_stateid, sid);
+		err = compound_ex(nfs, op, 2, NULL, NULL, 0, &status);
+		seqid_done(status);
+		if (status == NFS4ERR_DELAY || status == NFS4ERR_GRACE) {
+			usleep(200 * 1000);
+			continue;
+		}
+		break;
+	}
+	pthread_mutex_unlock(&st.lock);
+	return err;
+}
+
+/* ---- WRITE ---------------------------------------------------------------- */
+
+struct write_priv {
+	struct multi_res m;
+	uint32_t count;
+};
+
+static int h_write(COMPOUND4res *res, void *priv)
+{
+	struct write_priv *p = priv;
+	nfs_resop4 *ro = res_find(res, OP_WRITE);
+	int err = h_multi(res, &p->m);
+
+	if (err)
+		return err;
+	if (!ro)
+		return EIO;
+	p->count = ro->nfs_resop4_u.opwrite.WRITE4res_u.resok4.count;
+	return 0;
+}
+
+int h4_write(struct nfs_context *nfs, const uint8_t *fh, uint32_t fhlen,
+	     const struct h4_stateid *sid, uint64_t offset, const void *data,
+	     uint32_t len, const uint32_t bm[2], uint32_t *written,
+	     struct h4_attr *post)
+{
+	nfs_argop4 op[3];
+	WRITE4args *a;
+	struct write_priv p;
+	int err;
+
+	memset(op, 0, sizeof(op));
+	memset(&p, 0, sizeof(p));
+	memset(post, 0, sizeof(*post));
+	op_putfh(&op[0], fh, fhlen);
+	op[1].argop = OP_WRITE;
+	a = &op[1].nfs_argop4_u.opwrite;
+	set_stateid(&a->stateid, sid);
+	a->offset = offset;
+	a->stable = FILE_SYNC4;
+	a->data.data_len = len;
+	a->data.data_val = (char *)data;
+	op_getattr(&op[2], bm);
+	p.m.slot[0] = post;
+	p.m.n = 1;
+	err = compound(nfs, op, 3, h_write, &p);
+	if (err) {
+		h4_attr_free(post);
+		*written = 0;
+		return err;
+	}
+	*written = p.count;
+	return 0;
 }

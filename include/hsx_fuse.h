@@ -250,6 +250,7 @@ extern void hsx_fuse_open (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info
  * @param fi[in]  file information
  **/
 extern void hsx_fuse_release (fuse_req_t req, fuse_ino_t ino, struct fuse_file_info *fi);
+extern void hsx_fuse_fsync(fuse_req_t req, fuse_ino_t ino, int datasync, struct fuse_file_info *fi);
 
 /**
  * @brief Get file attributes

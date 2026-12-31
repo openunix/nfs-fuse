@@ -38,6 +38,19 @@ void hsx_fuse_create(fuse_req_t req, fuse_ino_t parent, const char *name,
 
 	hi->i_uid = fc->uid;
 	hi->i_gid = fc->gid;
+	if (HSFS_HAS_NOP(hi->sb, create_open)) {
+		/* NFSv4: OPEN(CREATE) creates and opens in one step */
+		uint64_t fh = 0;
+
+		err = hi->sb->nops->create_open(hi, &newhi, name,
+						mode & 07777, fi->flags, &fh);
+		if (err) {
+			fuse_reply_err(req, err);
+			goto out;
+		}
+		fi->fh = fh;
+		goto reply;
+	}
 	mymode = (mode & S_IRWXO) | ((mode & S_IRWXG)) 
 			| (mode & S_IRWXU);//identify the file mode
 	if (fi->flags & O_EXCL) {
@@ -60,6 +73,7 @@ void hsx_fuse_create(fuse_req_t req, fuse_ino_t parent, const char *name,
 		goto out;
 	}
 
+reply:
 	ref = hsx_fuse_ref_xchg(newhi, 1);
 	FUSE_ASSERT(ref == 0);	/* Should be a new one... */
 

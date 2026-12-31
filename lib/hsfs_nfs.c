@@ -108,7 +108,9 @@ int hsfs_do_unmount(struct hsfs_cmdline_opts *hsfs_opts,
 {
 	if (hsfs_opts->nfsvers != 4)
 		return nfs3_do_unmount(hsfs_opts, sb);
-	/* NFSv4 has no mount protocol to undo; just drop the connection. */
+	/* NFSv4 has no mount protocol to undo; stop the lease renewal and
+	 * drop the connection. */
+	hsi_nfs4_shutdown();
 	if (sb->private) {
 		nfs_destroy_context(sb->private);
 		sb->private = NULL;
