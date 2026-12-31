@@ -424,11 +424,15 @@ a compound cannot branch; the type is needed for `EISDIR`/`ENOTDIR`.
   both `HSFS_ATTR_ATIME` and `HSFS_ATTR_ATIME_SET` and "now" with the first only;
   the NFSv3 code treats the first bit as "now" in every case, so `touch -d` sets
   the server's current time on NFSv3. Not changed here.
-* *`.` and `..`*: a v4 server never lists them. They are added at the start of a
-  listing with cookies far above anything a server uses
-  (`0x7ffffffffffffffe` and `...ff`), and a listing resumed after either one
-  continues from the server's first cookie. In `readdirplus` they carry the
-  directory's own inode (the kernel ignores their attributes).
+* *`.` and `..`*: a v4 server never lists them. They are added at the start of
+  a listing, and every offset given to the kernel increases along the listing:
+  `.` is offset 1, `..` is 2 and a server cookie `c` is offset `c + 2`; a
+  listing resumed at 0, 1 or 2 starts the server's listing from its cookie 0
+  (after `.`/`..` as needed). The first version used two huge offsets for the
+  dots followed by the server's small ones; kernel 7.0 (the current
+  `ubuntu-latest`) then dropped entries from every listing, while the 5.14
+  kernel here did not. In `readdirplus` they carry the directory's own inode
+  (the kernel ignores their attributes).
 * *Regular files.* `create` and `mknod(S_IFREG)` return `EROFS`, and so does
   `write`, until W2 adds `OPEN`. A file that exists can be read, truncated and
   have its attributes changed, but not written.
