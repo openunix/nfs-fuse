@@ -307,9 +307,9 @@ NFSv3 (mountd v3); they are skipped (exit 77) otherwise.
   nodes on a `nodev` FUSE mount, handles that survive a remount, two mounts
   expecting kernel cache coherence).
 * `tests/t0026-nfs3-acl-libnfs.sh`: the ACL round trip. The distribution's
-  libnfs has no NFS_ACL client, so the test builds the libnfs submodule
-  (`contrib/libnfs`, tag `libnfs-8.1.0`) and a private copy of nfs-fuse against
-  it, mounts over NFSv3 and checks `setfacl`/`getfacl` on a file and a default
+  libnfs has no NFS_ACL client, so the test builds a private copy of
+  nfs-fuse with `./configure --with-internal-libnfs` (the submodule
+  `contrib/libnfs`, tag `libnfs-8.1.0`, linked statically), mounts over NFSv3 and checks `setfacl`/`getfacl` on a file and a default
   ACL on a directory (inheritance, change, removal) against what the server's
   file system shows. It takes about 15 s and is skipped unless the submodule
   is checked out (`git submodule update --init contrib/libnfs`), like the

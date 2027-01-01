@@ -347,6 +347,11 @@ GNU autotools (`./autogen.sh && ./configure && make`).
 (task-style API of libnfs master) and `HAVE_RPC_NFSACL3` (NFS_ACL client). There
 is no libtirpc, rpcgen or `.x` file.
 
+`./configure --with-internal-libnfs` builds the submodule `contrib/libnfs`
+(libnfs 8.1.0) with cmake (`libnfs-internal/`, static, without Kerberos) and
+links it into nfs-fuse instead of the system's libnfs; it stops with an error
+if the submodule is not checked out. The default remains the system's libnfs.
+
 CI (`.github/workflows/ubuntu-build.yml`) checks REUSE compliance and builds
 once with the distribution's libnfs-dev and once with the latest upstream libnfs
 (master) built from source, starts `nfs-kernel-server`, and runs `make check`
@@ -374,7 +379,7 @@ means skipped; each is limited to 900 s):
 | `t0023` | **xfstests** (below) |
 | `t0024` | silly rename, NFSv3 and NFSv4 |
 | `t0025` | NFSv4 open/close race on a shared stateid |
-| `t0026` | NFSv3 POSIX ACL round trip (`setfacl`/`getfacl`, default ACLs) with libnfs 8.1.0 built from `contrib/libnfs`; skipped unless that submodule is checked out |
+| `t0026` | NFSv3 POSIX ACL round trip (`setfacl`/`getfacl`, default ACLs) with libnfs 8.1.0 (`--with-internal-libnfs`, `contrib/libnfs`); skipped unless that submodule is checked out |
 
 The server tests need root, `/dev/fuse`, `fusermount3`, `exportfs` and a running
 NFS server; otherwise they skip. They export a scratch directory of the local

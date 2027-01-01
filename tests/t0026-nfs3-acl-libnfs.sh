@@ -1,8 +1,9 @@
 #!/bin/bash
 # POSIX ACL round trip over NFSv3 (NFS_ACL side protocol) with libnfs 8.1.0.
 # Only a libnfs that has an NFS_ACL client (HAVE_RPC_NFSACL3) gives ACLs; the
-# distribution's 5.0.x has none.  So this test builds the libnfs submodule
-# contrib/libnfs and a private copy of nfs-fuse against it, and mounts that.
+# distribution's 5.0.x has none.  So this test builds a private copy of nfs-fuse
+# with ./configure --with-internal-libnfs (the submodule contrib/libnfs), and
+# mounts that.
 # Skipped unless the submodule is checked out (about 3 minutes to build):
 #   git submodule update --init contrib/libnfs
 # Also needs cmake, a configured source tree, setfacl/getfacl and an NFS server
@@ -10,7 +11,7 @@
 
 . "$(dirname "$0")/pjdfstest-common.sh"
 need_submodule contrib/libnfs/CMakeLists.txt
-command -v cmake >/dev/null    || skip "no cmake"
+command -v cmake >/dev/null    || skip "no cmake (builds contrib/libnfs)"
 command -v make >/dev/null     || skip "no make"
 command -v setfacl >/dev/null  || skip "no setfacl (acl package)"
 command -v getfacl >/dev/null  || skip "no getfacl (acl package)"
@@ -23,32 +24,24 @@ rpcinfo -t 127.0.0.1 100227 3 >/dev/null 2>&1   || skip "the NFS server has no N
 setfacl -m u:daemon:r "$EXPORT" 2>/dev/null || skip "the scratch file system has no ACLs"
 setfacl -b "$EXPORT"
 
-# build libnfs from the submodule, out of tree: the submodule stays clean
-PFX=$WORK/prefix
-cmake -S "$TOP/contrib/libnfs" -B "$WORK/libnfs-build" -DCMAKE_INSTALL_PREFIX="$PFX" \
-	-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON >"$WORK/libnfs.log" 2>&1 &&
-cmake --build "$WORK/libnfs-build" -j"$(nproc)" >>"$WORK/libnfs.log" 2>&1 &&
-cmake --install "$WORK/libnfs-build" >>"$WORK/libnfs.log" 2>&1 ||
-	{ tail -20 "$WORK/libnfs.log"; echo "not ok 1 - build libnfs 8.1.0"; exit 1; }
-LIBDIR=$(dirname "$(find "$PFX" -name 'libnfs.so' | head -1)")
-
-# a private copy of the source tree, without objects and submodules
+# a private copy of the source tree, without objects and submodules, configured
+# to build the libnfs submodule into nfs-fuse (--with-internal-libnfs)
 SRC=$WORK/src
 mkdir -p "$SRC"
 ( cd "$TOP" && tar cf - --exclude=.git --exclude=contrib --exclude='*.o' --exclude='*.a' \
-	--exclude=.deps --exclude=autom4te.cache --exclude=config.status --exclude=config.log . ) |
+	--exclude=.deps --exclude=autom4te.cache --exclude=config.status --exclude=config.log \
+	--exclude=libnfs-internal/build --exclude=libnfs-internal/inst . ) |
 	( cd "$SRC" && tar xf - ) || exit 1
-( cd "$SRC" &&
-	PKG_CONFIG_PATH="$LIBDIR/pkgconfig" LDFLAGS="-L$LIBDIR -Wl,-rpath,$LIBDIR" ./configure &&
-	make -j"$(nproc)" ) >"$WORK/build.log" 2>&1 ||
-	{ tail -20 "$WORK/build.log"; echo "not ok 1 - build nfs-fuse against libnfs 8.1.0"; exit 1; }
+mkdir -p "$SRC/contrib" && ln -s "$TOP/contrib/libnfs" "$SRC/contrib/libnfs"
+( cd "$SRC" && ./configure --with-internal-libnfs && make -j"$(nproc)" ) >"$WORK/build.log" 2>&1 ||
+	{ tail -20 "$WORK/build.log"; echo "not ok 1 - build nfs-fuse with the internal libnfs 8.1.0"; exit 1; }
 BIN=$SRC/fuse/nfs-fuse
 
 n=0; failed=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed=1; fi; }
 
 grep -q 'define HAVE_RPC_NFSACL3 1' "$SRC/include/config.h"; ok $? "built with the NFS_ACL client of libnfs"
-ldd "$BIN" | grep -q "libnfs.so.* => $PFX/"; ok $? "linked with the libnfs built from the submodule"
+! ldd "$BIN" | grep -q libnfs;                       ok $? "libnfs is linked in statically, not the system's"
 
 mkdir "$EXPORT/dir"
 echo data > "$EXPORT/file"
