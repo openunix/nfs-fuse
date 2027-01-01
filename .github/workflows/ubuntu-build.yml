@@ -16,14 +16,17 @@ jobs:
       uses: fsfe/reuse-action@v5
 
   build:
-    # libnfs: the one of the distribution (5.0.2 on Ubuntu), and the latest
-    # upstream master built from source; only the public API of libnfs is used
+    # libnfs, three ways (only the public API of libnfs is used):
+    #   distro   the one of the distribution (5.0.2 on Ubuntu): no NFS_ACL
+    #   source   the latest upstream master, built and installed from source
+    #   internal the submodule contrib/libnfs (8.1.0), built into nfs-fuse by
+    #            ./configure --with-internal-libnfs; also runs t0026 (ACLs)
     name: build (libnfs ${{ matrix.libnfs }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        libnfs: [distro, source]
+        libnfs: [distro, source, internal]
 
     steps:
     - name: install dependency
@@ -37,6 +40,9 @@ jobs:
       run: sudo apt-get install -y --no-install-recommends libnfs-dev
     - name: Checkout nfs-fuse
       uses: actions/checkout@v4
+    - name: Checkout the libnfs submodule
+      if: matrix.libnfs == 'internal'
+      run: git submodule update --init contrib/libnfs
     - name: Checkout libnfs
       if: matrix.libnfs == 'source'
       uses: actions/checkout@v4
@@ -55,7 +61,12 @@ jobs:
     - name: autogen.sh
       run: ./autogen.sh
     - name: configure
-      run: ./configure --prefix=/usr --sbindir=/sbin
+      run: |
+        if [ "${{ matrix.libnfs }}" = internal ]; then
+          ./configure --prefix=/usr --sbindir=/sbin --with-internal-libnfs
+        else
+          ./configure --prefix=/usr --sbindir=/sbin
+        fi
     - name: make
       run: make
     - name: start NFS server
@@ -70,4 +81,7 @@ jobs:
       if: always()
       run: cat tests/t0019-install.log
     - name: make distcheck
+      # the tarball has no submodule, so it cannot be configured with the
+      # internal libnfs; the other two builds run it
+      if: matrix.libnfs != 'internal'
       run: make distcheck VERBOSE=1

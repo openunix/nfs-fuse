@@ -353,9 +353,12 @@ links it into nfs-fuse instead of the system's libnfs; it stops with an error
 if the submodule is not checked out. The default remains the system's libnfs.
 
 CI (`.github/workflows/ubuntu-build.yml`) checks REUSE compliance and builds
-once with the distribution's libnfs-dev and once with the latest upstream libnfs
-(master) built from source, starts `nfs-kernel-server`, and runs `make check`
-and `make distcheck`.
+three times: with the distribution's libnfs-dev (5.0.2, no NFS_ACL), with the
+latest upstream libnfs (master) built and installed from source, and with the
+submodule `contrib/libnfs` built in (`--with-internal-libnfs`; this one also
+runs `t0026`, the ACL round trip). Each starts `nfs-kernel-server` and runs
+`make check`, the install check and, except for the internal build, `make
+distcheck` (the tarball has no submodule).
 
 ## 14. Testing
 
