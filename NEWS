@@ -1,5 +1,14 @@
 nfs-fuse NEWS -- release notes, newest first.
 
+Unreleased
+  Build
+  * ./configure --with-internal-libnfs builds the libnfs of the submodule
+    contrib/libnfs (8.1.0) and links it in statically; the default is still
+    the system's libnfs.  It needs cmake and the checked-out submodule.
+  Tests
+  * t0026: NFSv3 POSIX ACL round trip with libnfs 8.1.0 (skipped unless the
+    submodule is checked out).
+
 0.3.6 (2027-01-01)
   NFSv3
   * NFSv3 goes through libnfs too: libtirpc, rpcgen and the hand-kept .x files

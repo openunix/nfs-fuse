@@ -91,3 +91,5 @@ stamp-h1
 /tests/*.trs
 /tests/result
 /tests/temp_mount/
+/libnfs-internal/build/
+/libnfs-internal/inst/

@@ -15,6 +15,7 @@ sources, it is not legal advice.
 |---|---|---|
 | `nfs3/fstab.c`, `nfs3/nfs_mntent.c`, `include/fstab.h`, `include/nfs_mntent.h`, `include/nfs_paths.h`, `include/mount_constants.h`, `utils/mount/parse_dev.*` | nfs-utils (`README.nfs-utils`) | GPL-2.0-or-later |
 | `contrib/pjdfstest-c`, `contrib/pjdfstest-rust`, `contrib/xfstests` | git submodules, test suites only | their own licences; never built into or shipped with nfs-fuse |
+| `contrib/libnfs` | git submodule, libnfs 8.1.0 (Ronnie Sahlberg) | LGPL-2.1-or-later for the library, simplified BSD for the protocol definitions and the code generated from them (see its `COPYING`); its examples and utilities are GPL-3.0-or-later and are not built. Not part of the tarball. Only linked (statically) into a binary when the user configures `--with-internal-libnfs`; that binary is then distributed under the GPLv3 of nfs-fuse, which LGPL-2.1-or-later allows |
 
 Files that carry no notice at all (most headers and some of the 2012 sources)
 are part of the project and are covered by the licence of the project.

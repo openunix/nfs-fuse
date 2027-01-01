@@ -6,9 +6,10 @@ Third-party test suites, as git submodules (not built by `make`).
 |---|---|---|
 | `pjdfstest-c` | https://github.com/pjd/pjdfstest | C helper + shell/`prove` tests |
 | `pjdfstest-rust` | https://github.com/saidsay-so/pjdfstest | Rust rewrite, in its `rust/` directory |
+| `libnfs` | https://github.com/sahlberg/libnfs.git (tag `libnfs-8.1.0`) | Not a test suite: the libnfs for `./configure --with-internal-libnfs`, used by `tests/t0026-nfs3-acl-libnfs.sh` to test NFSv3 ACLs, which the distribution's libnfs 5.0.x cannot do |
 | `xfstests` | https://github.com/kdave/xfstests.git | Filesystem regression suite (`./check`); run by `tests/t0023-xfstests.sh`; results in issue #33 |
 
-Fetch with `git submodule update --init contrib/pjdfstest-c contrib/pjdfstest-rust contrib/xfstests`.
+Fetch with `git submodule update --init contrib/pjdfstest-c contrib/pjdfstest-rust contrib/xfstests contrib/libnfs`.
 
 ## Running them on an NFSv4 mount
 

@@ -26,6 +26,26 @@ LT_INIT
 # Checks for libraries.
 AC_CHECK_LIB([fuse3], [fuse_session_mount], [], [AC_MSG_ERROR([You need libfuse3 to run.])])
 
+# libnfs: the system's (default), or the submodule contrib/libnfs built and
+# linked statically together with nfs-fuse (--with-internal-libnfs).
+AC_ARG_WITH([internal-libnfs],
+	[AS_HELP_STRING([--with-internal-libnfs],
+		[build the libnfs of the submodule contrib/libnfs and link it into nfs-fuse, instead of using the system's libnfs (default: no)])],
+	[], [with_internal_libnfs=no])
+AM_CONDITIONAL([INTERNAL_LIBNFS], [test "x$with_internal_libnfs" = xyes])
+
+AS_IF([test "x$with_internal_libnfs" = xyes], [
+	AS_IF([test ! -f "$srcdir/contrib/libnfs/CMakeLists.txt"],
+		[AC_MSG_ERROR([--with-internal-libnfs needs the submodule contrib/libnfs, which is not checked out: run "git submodule update --init contrib/libnfs" and configure again.])])
+	AC_PATH_PROG([CMAKE], [cmake])
+	AS_IF([test -z "$CMAKE"], [AC_MSG_ERROR([--with-internal-libnfs needs cmake to build contrib/libnfs.])])
+	# It is built by libnfs-internal/ before anything else, as a static library.
+	LIBNFS_CFLAGS="-I$ac_pwd/libnfs-internal/inst/include"
+	# what the submodule's libnfs has (libnfs 8.x: the task style API and NFS_ACL)
+	AC_DEFINE([HAVE_RPC_NFS4_COMPOUND_TASK2], [1], [libnfs has rpc_nfs4_compound_task2()])
+	AC_DEFINE([HAVE_RPC_NFS3_TASK], [1], [libnfs has rpc_nfs3_getattr_task()])
+	AC_DEFINE([HAVE_RPC_NFSACL3], [1], [libnfs has the NFS_ACL client])
+], [
 # libnfs 5.0.x has rpc_nfs4_compound_async2(), newer ones (the master branch)
 # have rpc_nfs4_compound_task2().
 AC_CHECK_LIB([nfs], [rpc_nfs4_compound_task2],
@@ -48,6 +68,7 @@ LIBNFS_CFLAGS=`pkg-config libnfs --cflags 2>/dev/null`
 if pkg-config --exists libnfs 2>/dev/null && ! pkg-config --atleast-version=5.0.2 libnfs; then
 	AC_MSG_ERROR([You need libnfs 5.0.2 or later (found `pkg-config --modversion libnfs`).])
 fi
+])
 AC_SUBST(LIBNFS_CFLAGS)
 
 FUSE_CFLAGS=`pkg-config fuse3 --cflags`
@@ -119,6 +140,7 @@ fi
 AC_CONFIG_FILES([Makefile
 		 include/Makefile
                  fuse/Makefile
+                 libnfs-internal/Makefile
                  nfs3/Makefile
                  nfs4/Makefile
                  man/Makefile
@@ -127,4 +149,9 @@ AC_CONFIG_FILES([Makefile
 		 utils/Makefile
 		 tests/Makefile
 		])
+# The internal libnfs does not exist yet while configure runs: add it to LIBS
+# only now, so that no configure test tries to link with it.
+AS_IF([test "x$with_internal_libnfs" = xyes],
+	[LIBS="$ac_pwd/libnfs-internal/inst/lib/libnfs.a -lpthread $LIBS"])
+
 AC_OUTPUT

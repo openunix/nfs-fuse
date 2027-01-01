@@ -2,11 +2,12 @@ README.libnfs
 =============
 
 nfs-fuse uses libnfs (https://github.com/sahlberg/libnfs, Ronnie Sahlberg) as
-the transport of NFSv4 and needs libnfs 5.0.2 or later.  It carries no code of
-libnfs any more.
+the transport of NFSv3 (with MOUNT and NFS_ACL) and NFSv4 and needs libnfs
+5.0.2 or later.  It carries no code of libnfs.  It can be built with the system's
+libnfs (the default) or with the submodule contrib/libnfs (see below).
 
 What is used (the public API only; headers <nfsc/libnfs.h>, <nfsc/libnfs-raw.h>,
-<nfsc/libnfs-raw-nfs4.h>)
+<nfsc/libnfs-raw-nfs4.h>, <nfsc/libnfs-raw-nfs.h>, <nfsc/libnfs-raw-mount.h>)
 ---------------------------------------------------------------------------
 
   nfs4/hsi_nfs4_rpc.c   nfs_init_context(), nfs_get_rpc_context(),
@@ -14,12 +15,36 @@ What is used (the public API only; headers <nfsc/libnfs.h>, <nfsc/libnfs-raw.h>,
                         rpc_which_events(), rpc_get_fd(),
                         rpc_nfs4_compound_async2(), and the XDR types of
                         the NFSv4 COMPOUND (nfs_argop4, COMPOUND4res, ...)
+  nfs3/hsfs_nfs3_rpc.c  rpc_init_context(), rpc_connect_port_async(), rpc_connect_program_async(), rpc_service(),
+                        rpc_which_events(), rpc_get_fd(), rpc_set_uid/gid(),
+                        rpc_nfs3_<proc>_async() (5.0.x) or _task() (newer),
+                        rpc_mount3_mnt/umnt_async() or _task(), the NFS_ACL
+                        client rpc_nfsacl3_getacl/setacl_task() (newer only),
+                        and the XDR types of NFSv3 and MOUNT
   lib/hsfs_nfs.c        nfs_init_context(), nfs_set_version(),
                         nfs_set_autoreconnect(), nfs_get_readmax(),
                         nfs_get_writemax(), nfs_destroy_context()
 
 The NFSv4 mount (connect, PUTROOTFH, LOOKUP of the export path, GETFH, GETATTR)
-is h4_mount() in nfs4/hsi_nfs4_rpc.c.  NFSv3 does not use libnfs.
+is h4_mount() in nfs4/hsi_nfs4_rpc.c.  The NFSv3 mount is hsi_nfs3_mnt() in
+nfs3/hsfs_nfs3_rpc.c.
+
+Which libnfs
+------------
+
+configure looks at the libnfs it finds and defines HAVE_RPC_NFS4_COMPOUND_TASK2,
+HAVE_RPC_NFS3_TASK and HAVE_RPC_NFSACL3 for the newer API (libnfs master, 8.x).
+With 5.0.x the older _async calls are used and NFSv3 ACLs are disabled, because
+that libnfs has no NFS_ACL client.
+
+  system libnfs (default)   ./configure
+  submodule contrib/libnfs  git submodule update --init contrib/libnfs
+   (tag libnfs-8.1.0)       ./configure --with-internal-libnfs
+
+The second builds libnfs with cmake (libnfs-internal/, a static library, no
+Kerberos) and links it into nfs-fuse.  configure stops with an error if the
+submodule is not checked out or cmake is missing.  CI builds all of: the
+distribution's libnfs, libnfs master from source, and the submodule.
 
 History
 -------

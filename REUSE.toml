@@ -17,8 +17,8 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2012-2026 Feng Shuo and the HSFS / nfs-fuse contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
-# The licence texts are not annotated; the test suites in contrib/ are git
-# submodules with their own licences and are not part of nfs-fuse.
+# The licence texts are not annotated; the test suites and libnfs in contrib/
+# are git submodules with their own licences and are not part of nfs-fuse.
 
 # Files from nfs-utils (see README.nfs-utils) that have no licence notice, in
 # nfs-utils 2.7.1 as well as here: they come from the mount code that moved from
