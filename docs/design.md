@@ -4,9 +4,10 @@ nfs-fuse is an NFS client that runs in user space on top of FUSE (libfuse3,
 low-level API). It mounts like `mount.nfs` (`nfs-fuse -o ... server:/path dir`)
 and supports NFSv3 (with the Solaris NFS_ACL side protocol) and NFSv4.0.
 
-This document describes how the whole program fits together. The NFSv4 parts
-have their own, more detailed document, [nfs4-design.md](nfs4-design.md); the
-use of libnfs is described in [../README.libnfs](../README.libnfs).
+This document describes how the whole program fits together. The two
+protocols have their own, more detailed documents: [nfs3-design.md](nfs3-design.md)
+and [nfs4-design.md](nfs4-design.md). The use of libnfs is described in
+[../README.libnfs](../README.libnfs).
 
 Contents
 
@@ -35,16 +36,23 @@ Contents
 |---|---|---|
 | Lookup, getattr, readdir(plus), readlink, statfs | yes | yes |
 | Create, mkdir, mknod, symlink, link, unlink, rmdir, rename | yes | yes |
-| Read, write | yes (see limitations) | yes, `UNSTABLE` writes with `COMMIT` |
-| setattr (mode, owner, size, times) | yes (`touch -d` is wrong) | yes |
-| ACLs | yes (NFS_ACL side protocol) | no |
+| Read, write | yes, writes are `FILE_SYNC` | yes, `UNSTABLE` writes with `COMMIT` and verifier check |
+| setattr (mode, owner, size, times) | yes | yes |
+| Files removed while open (silly rename) | yes | yes |
+| File handles (`open_by_handle_at`) while mounted | yes | yes |
+| ACLs (POSIX, as xattrs) | yes, NFS_ACL, only with a libnfs that has its client | no |
 | Open state, lease, client ID | not needed | yes |
-| `UNSTABLE` writes and `COMMIT` | no | yes (milestone W3) |
-| Recovery after a server restart | not needed | no (milestone W4) |
-| Locking, delegations, Kerberos | no | no |
+| Recovery after a server restart or lease expiry | not needed | yes |
+| Transports | TCP | TCP |
+| Locking, delegations, Kerberos, NFSv4.1+ | no | no |
+
+Both protocols use libnfs through its public API and nothing else: NFSv3,
+MOUNT and NFS_ACL as RPC programs, NFSv4 as COMPOUNDs. There is no RPC or XDR
+code of our own and no libtirpc.
 
 pjdfstest (the C and the Rust version) pass on an NFSv4 mount apart from one
-test that the server's file system cannot do (section 14).
+test that the server's file system cannot do, and the curated xfstests list
+passes on both protocols (section 14).
 
 ## 2. Source layout
 
@@ -53,13 +61,13 @@ test that the server's file system cannot do (section 14).
 | `fuse/` | `hsfs_main.c` (command line, FUSE session, signal handling) and one `hsx_fuse_<op>.c` per FUSE operation. Protocol independent. |
 | `lib/` | `hsfs_nfs.c` (mount and unmount, picks the protocol), `hsfs_inode.c` (the inode cache). |
 | `nfs_common/` | `hsi_nfs_inode.c`: inode code shared by both protocols (file handle to inode, attribute refresh). |
-| `nfs3/` | NFSv3 client: all operations, the mount protocol and the dispatch table in `hsfs_nfs3.c`, NFS_ACL (`hsi_acl3.c`), fstab parsing, and `hsfs_nfs3_rpc.c` (transport on libnfs). See [nfs3-libnfs-design.md](nfs3-libnfs-design.md). |
-| `nfs4/` | NFSv4.0 client: `hsi_nfs4.c` (operations, attribute encoding) and `hsi_nfs4_rpc.c/.h` (COMPOUNDs, client ID, open state, lease). Uses libnfs only as a transport. |
+| `nfs3/` | NFSv3 client: `hsfs_nfs3.c` (all operations, the mount protocol, the dispatch table), `hsfs_nfs3_rpc.c` (transport on libnfs), `hsi_acl3.c` (POSIX ACL conversion), `fstab.c`/`nfs_mntent.c` (mount table parsing). See [nfs3-design.md](nfs3-design.md). |
+| `nfs4/` | NFSv4.0 client: `hsi_nfs4.c` (operations, attribute encoding) and `hsi_nfs4_rpc.c/.h` (COMPOUNDs, client ID, open state, lease, recovery). Uses libnfs only as a transport. See [nfs4-design.md](nfs4-design.md). |
 | `include/` | Shared headers. `hsfs.h` (core structures), `hsfs_nfs_ops.h` (dispatch table), `hsx_fuse.h` (FUSE helpers). |
 | `utils/mount/` | Device-string parsing taken from nfs-utils (`server:/path`, IPv6, etc.). |
 | `man/` | `nfs-fuse.5`, `mount.nfs-fuse.8`. |
 | `tests/` | The test suite (section 14). |
-| `contrib/` | Third-party test suites as git submodules (pjdfstest, C and Rust). |
+| `contrib/` | Third-party test suites as git submodules (pjdfstest C and Rust, xfstests). |
 | `docs/` | Design documents. |
 
 Names: `hsfs` is the project's original name and is still the prefix of the
@@ -90,12 +98,13 @@ the protocol side ("i" for implementation).
                                               |
                        +----------------------+----------------------+
                        |                                             |
-                nfs3/  hsi_nfs3_*.c                          nfs4/  hsi_nfs4.c
-                libnfs client calls                          nfs4/  hsi_nfs4_rpc.c
+                nfs3/  hsfs_nfs3.c                           nfs4/  hsi_nfs4.c
+                nfs3/  hsfs_nfs3_rpc.c                       nfs4/  hsi_nfs4_rpc.c
                 MOUNT, NFS, NFS_ACL programs                 COMPOUNDs, state, lease
                        |                                             |
-                       |                                      libnfs (transport only)
                        +----------------------+----------------------+
+                                              |
+                                      libnfs (public API, transport)
                                               |
                                        TCP, ONC RPC, AUTH_SYS
                                               |
@@ -108,7 +117,9 @@ Three ideas shape the design:
   handlers know FUSE but not NFS; the `hsi_*` code knows NFS but not FUSE. They
   meet at `struct hsfs_inode` and `struct hsfs_nfs_ops`.
 * **The protocol is chosen per mount** (`sb->nops`), so NFSv3 and NFSv4 live
-  side by side and a new version is one more table.
+  side by side and a new version is one more table. Both sit on libnfs in the
+  same way: a transport file that knows libnfs and not the inode layer, and an
+  operations file that knows the inode layer and not libnfs.
 * **The server is the source of truth.** There is no data cache in the client
   (the kernel page cache aside); attributes are cached for the time the mount
   options allow and are refreshed from the attributes that every reply carries.
@@ -123,8 +134,9 @@ Three ideas shape the design:
    (`hsfs_ops.c`) exists for tests that must not touch a server.
 2. **Mount.** `hsfs_do_mount()` (`lib/hsfs_nfs.c`) picks the protocol from
    `nfsvers`:
-   * NFSv3: `nfs3_do_mount()` asks portmap and mountd for the export's file
-     handle and creates the NFS and NFS_ACL clients.
+   * NFSv3: `nfs3_do_mount()` asks portmap and mountd (libnfs) for the
+     export's file handle, opens the NFS connection and, when libnfs has an
+     NFS_ACL client, the NFS_ACL connection. `proto=udp` is refused.
    * NFSv4: `hsi_nfs4_mount()` connects through libnfs and sends
      `PUTROOTFH, LOOKUP..., GETFH, GETATTR` (`h4_mount()`), and
      `hsi_nfs4_fill_super()` builds the super block.
@@ -135,7 +147,8 @@ Three ideas shape the design:
    `/dev/fuse` and runs the handlers.
 4. **Unmount.** `fusermount3 -u` (or `umount`) makes the kernel send `DESTROY`;
    the loop returns, the FUSE session is destroyed, and `hsfs_do_unmount()`
-   stops the NFSv4 lease renewal and closes the connection. The daemon must
+   stops the NFSv4 lease renewal, sends `UMNT` for NFSv3, and closes the
+connections. The daemon must
    exit by itself afterwards (tested).
 
 ## 5. Core data structures
@@ -144,7 +157,8 @@ All in `include/hsfs.h`.
 
 **`struct hsfs_super`** is one mounted file system: the two inode hash tables,
 the dispatch table (`nops`), the protocol's private data (`private`: the libnfs
-context for NFSv4, libnfs connections for NFSv3), the negotiated `rsize`/`wsize`, and
+context for NFSv4; for NFSv3 the `struct h3_conn` connections `conn` and
+`acl_conn`), `rsize`/`wsize` (64 KiB for NFSv3), and
 the timeouts and attribute-cache times from the mount options. The code
 assumes **one mount per process**; the NFSv4 state is a process global.
 
@@ -185,9 +199,11 @@ request being served. Operations that create objects use it to set the owner
 `fuse/hsfs_main.c` registers one handler per FUSE operation in
 `struct fuse_lowlevel_ops`: `init`, `lookup`, `forget`, `getattr`, `setattr`,
 `readlink`, `mknod`, `mkdir`, `unlink`, `rmdir`, `symlink`, `rename`, `link`,
-`open`, `read`, `write`, `release`, `fsync`, `opendir`, `readdir`
-(`readdirplus`), `statfs`, `access`, `create`, and the xattr calls (POSIX ACLs
-only: `getxattr`, `setxattr`). `flush` and `listxattr` are not implemented.
+`open`, `read`, `write`, `release`, `flush`, `fsync`, `opendir`, `releasedir`,
+`readdir` (`readdirplus`), `statfs`, `access`, `create`, and the xattr calls
+(POSIX ACLs only: `getxattr`, `setxattr`). `listxattr` is not implemented.
+The silly rename of a file that is removed while open (`hsx_fuse_silly.c`) is
+done in this layer too, for both protocols.
 
 Rules every handler follows:
 
@@ -219,7 +235,7 @@ drops entries otherwise); NFSv4 maps `.` and `..` to 1 and 2 and server cookies
 | attributes, names | `getattr`, `lookup`, `readlink`, `access`, `statfs` |
 | directories | `readdir`, `readdir_plus` |
 | data | `read`, `write`, `fsync` |
-| open state (optional) | `open`, `release`, `create_open` |
+| open state (optional) | `open`, `release`, `create_open`, `flush` |
 | namespace changes | `create`, `mkdir`, `mknod`, `symlink`, `link`, `unlink`, `rmdir`, `rename` |
 | ACLs | `getxattr`, `setxattr` |
 
@@ -231,24 +247,30 @@ code calls back into.
 
 ## 8. NFSv3
 
-`nfs3/`. Straightforward RPC mapping: each operation builds the XDR arguments
-(libnfs's types), calls through `hsi_nfs3_call()` (libnfs, one request in flight per
-connection, the reply copied out in the callback), and converts the `fattr3` in the reply to the inode. The MOUNT protocol and portmap
-are used at mount time; the NFS_ACL program (Solaris extension) carries POSIX
-ACLs for `getxattr`/`setxattr` when libnfs has a client for it (master), and is
-disabled with a 5.0.x libnfs. `proto=udp` is refused. Retries and timeouts follow `timeo`/`retrans`.
+`nfs3/`, described in [nfs3-design.md](nfs3-design.md). In short:
 
-Known gaps (see section 15): the root directory listing, `touch -d`, no `COMMIT`
-and no `fsync`/`flush` (writes may be `UNSTABLE` without a later `COMMIT`).
+* **Transport.** `hsfs_nfs3_rpc.c` wraps libnfs: one `struct h3_conn` per server
+  connection (NFS, and NFS_ACL when available) with one request in flight, and
+  one generic `hsi_nfs3_call()` that queues a procedure, waits for the reply,
+  copies it out of libnfs's buffers, retries `NFS3ERR_JUKEBOX` and
+  reconnects and resends after a connection failure.
+* **Operations.** `hsfs_nfs3.c`: each operation fills the libnfs argument
+  structure, calls `hsi_nfs3_call()` and turns the `fattr3` in the reply into
+  inode attributes.
+* **Mount.** MOUNT v3 `MNT`/`UMNT` and portmap through libnfs; only TCP.
+* **ACLs.** POSIX ACLs travel over the NFS_ACL program (Solaris extension) and
+  exist only with a libnfs that has a client for it (libnfs master). With a
+  5.0.x libnfs the ACL xattrs return `ENOTSUP`.
+* **Writes** are `FILE_SYNC`; there is no `COMMIT`.
 
 ## 9. NFSv4.0
 
 `nfs4/`, described in full in [nfs4-design.md](nfs4-design.md). In short:
 
-* **Transport.** libnfs only sends COMPOUNDs (`rpc_nfs4_compound_async2`);
-  none of its NFSv4 file API is used. `hsi_nfs4_rpc.c` includes only libnfs headers and `hsi_nfs4.c` only hsfs
-  headers; they talk through a plain C interface (`h4_*`, `struct h4_attr`).
-  One lock serializes all COMPOUNDs.
+* **Transport.** libnfs only sends COMPOUNDs; none of its NFSv4 file API is
+  used. `hsi_nfs4_rpc.c` includes only libnfs headers and `hsi_nfs4.c` only
+  hsfs headers; they talk through a plain C interface (`h4_*`,
+  `struct h4_attr`). One lock serializes all COMPOUNDs.
 * **Attributes.** The file attributes are encoded and decoded by hand
   (`fattr4`, ascending attribute numbers). Every COMPOUND that changes something
   ends in `GETATTR`, so the cache is refreshed without an extra call.
@@ -256,12 +278,14 @@ and no `fsync`/`flush` (writes may be `UNSTABLE` without a later `COMMIT`).
   sends `RENEW` at half the lease time while files are open. There is one
   open-owner; its sequence id is consumed according to RFC 7530 9.1.7. All opens
   of one file share one stateid record, `CLOSE`d with the last release.
+* **Recovery.** After a server restart or a lease expiry the client gets a new
+  client ID and reclaims the open files, so they keep working.
 * **Names.** FUSE `open` has no name, but NFSv4 `OPEN` needs one, so inodes
   remember the parent handle and name seen at lookup/readdir/create; `open`
   verifies with `GETFH` and falls back to the anonymous stateid.
-* **Writes** are `UNSTABLE`; they are kept until `fsync`, `close` (FUSE `flush`), a
-  size change or the last release `COMMIT`s them, and sent again if the server's
-  write verifier changed (section W3 of `nfs4-design.md`). **O_TRUNC** is done in `open`.
+* **Writes** are `UNSTABLE`; `fsync`, `flush` (close), a size change or the last
+  release `COMMIT`s them, and they are sent again if the server's write
+  verifier changed. **O_TRUNC** is done in `open`.
 
 ## 10. Identity, permissions and caching
 
@@ -298,14 +322,16 @@ revalidation, no delegation, and no change-attribute check beyond that.
   order, and takes `rpc_lock` inside it. The locks of the open-file table and of
   the remembered names are short and never held across an RPC;
 * NFSv3: each connection has a mutex; one request in flight per connection.
+  A reply is copied out of libnfs in the callback, so nothing refers to
+  libnfs's buffers after the call returns.
 
 ## 12. Errors
 
 Protocol operations return `0` or a **positive errno**. The NFS status codes are
 mapped near the code that receives them (`nfsstat3`/`nfsstat4` to errno).
-Notable NFSv4 mappings: `NFS4ERR_DELAY`/`GRACE` are retried, then `EAGAIN`;
+NFSv3 `NFS3ERR_JUKEBOX` is retried, then `EIO`. Notable NFSv4 mappings: `NFS4ERR_DELAY`/`GRACE` are retried, then `EAGAIN`;
 `OPENMODE` is `EBADF`; `LOCKED` is `EAGAIN`; lost state (`EXPIRED`,
-`STALE_CLIENTID`, `BAD_STATEID`, ...) is `EIO` for files opened before the loss.
+`STALE_CLIENTID`, `BAD_STATEID`, ...) is recovered by reclaiming the open.
 `ENOSYS` means the protocol lacks the operation.
 
 ## 13. Build and dependencies
@@ -315,10 +341,16 @@ GNU autotools (`./autogen.sh && ./configure && make`).
 | Dependency | Use |
 |---|---|
 | libfuse3 | the FUSE low-level API |
-| libnfs 5.0.2 or later | NFSv4 transport, public API only ([README.libnfs](../README.libnfs)). |
+| libnfs 5.0.2 or later | transport for NFSv3 and NFSv4, public API only ([README.libnfs](../README.libnfs)). The latest upstream (master) works too and adds zero-copy reads and the NFS_ACL client. |
 
-CI (`.github/workflows/ubuntu-build.yml`) builds once with the distribution's libnfs-dev and once with the latest upstream libnfs (master) built from source, starts
-`nfs-kernel-server`, and runs `make check` and `make distcheck`.
+`configure` probes the libnfs that it finds and sets `HAVE_RPC_NFS3_TASK`
+(task-style API of libnfs master) and `HAVE_RPC_NFSACL3` (NFS_ACL client). There
+is no libtirpc, rpcgen or `.x` file.
+
+CI (`.github/workflows/ubuntu-build.yml`) checks REUSE compliance and builds
+once with the distribution's libnfs-dev and once with the latest upstream libnfs
+(master) built from source, starts `nfs-kernel-server`, and runs `make check`
+and `make distcheck`.
 
 ## 14. Testing
 
@@ -334,10 +366,19 @@ means skipped; each is limited to 900 s):
 | `t0014` | NFSv4 namespace changes: mkdir, link, rename, setattr, errors |
 | `t0015` | NFSv4 files: create, write, open modes, open state seen by `nfsd`, ownership, hard links, daemon exits |
 | `t0016`, `t0017` | the C and the Rust **pjdfstest** (see below) |
+| `t0018` | the `mount.nfs-fuse` helper as `mount(8)` calls it |
+| `t0019` | `make install`, `mount -t nfs-fuse`, fstab (CI only) |
+| `t0020` | NFSv4 `UNSTABLE` writes, `COMMIT`, verifier resend |
+| `t0021` | NFSv3: listing, lookup, attributes, read, write, namespace changes, ACLs or their absence |
+| `t0022` | NFSv4 recovery: the server restarts while files are open |
+| `t0023` | **xfstests** (below) |
+| `t0024` | silly rename, NFSv3 and NFSv4 |
+| `t0025` | NFSv4 open/close race on a shared stateid |
 
-The NFSv4 tests need root, `/dev/fuse`, `fusermount3`, `exportfs` and a running
+The server tests need root, `/dev/fuse`, `fusermount3`, `exportfs` and a running
 NFS server; otherwise they skip. They export a scratch directory of the local
-machine to `127.0.0.1` and compare the mount with the export.
+machine to `127.0.0.1` and compare the mount with the export. `t0023` and the
+pjdfstest runs honour `NFS_FUSE_TEST_NFSVERS` (default 4).
 
 **pjdfstest** lives in `contrib/pjdfstest-c` and `contrib/pjdfstest-rust` (git
 submodules, not fetched by default). `t0016`/`t0017` skip unless the submodule
@@ -346,22 +387,28 @@ is checked out; they take a few minutes. Results (RHEL 9, `nfsd` on XFS): C
 refuses by itself); Rust 383 passed, none failed, 14 skipped (they need a
 read-only remount). `contrib/README.md` says how to run them by hand.
 
-Bugs found with these suites so far: lookups not counted for `link` and the
-create family, objects created by other users owned by root, `O_TRUNC` ignored,
-several opens of one file getting `OLD_STATEID`, and a double reply that hung
-the daemon.
+**xfstests** live in `contrib/xfstests` (git submodule). `t0023` runs a curated
+list of generic tests that pass and finish quickly; `XFSTESTS_ARGS="-g quick"`
+runs a whole group. `tests/xfstests.expected-failures` lists the failures that
+are not bugs of the client (the server sets the access time, no block device,
+FUSE mounts are `nodev`, file handles do not survive a remount). Over NFSv3 a
+few more tests fail for known reasons: generic/258 (negative timestamps),
+393, 423 (`statx` ctime nanoseconds), 647 and 729 (mmap of a hole with direct
+I/O), 696 (setgid `mknod`).
 
-## 15. Known limitations and roadmap
+## 15. Known limitations
 
-* **NFSv4 W4**: recovery after a server restart or lease expiry (today files
-  opened before it fail with `EIO`).
-* **NFSv3**: root listing bug, `touch -d` (an explicit time is treated as "now"),
-  no `COMMIT`, no `fsync`/`flush`.
-* **Scalability**: one mount per process; NFSv4 COMPOUNDs go through one lock.
+* **Scalability**: one mount per process; NFSv4 COMPOUNDs go through one lock;
+  one NFSv3 request per connection at a time.
+* **NFSv3**: writes are always `FILE_SYNC`, so there is no `COMMIT` and `fsync`
+  and `flush` do nothing; `proto=udp` is refused; the server name is resolved
+  to IPv4 only; `retrans` is parsed but not used; POSIX ACLs need libnfs
+  master.
+* **NFSv4**: no ACLs. Just after a server start, requests wait (up to 150 s)
+  for the server's grace period to end.
 * **Missing features**: file locking (NLM, NFSv4 locks), delegations, NFSv4.1+,
-  Kerberos, NFSv4 ACLs, `flush`, `OPEN_DOWNGRADE`, `splice`.
-* **Server grace period**: just after a server start, opens return `EAGAIN` until
-  its grace period ends.
+  Kerberos, NFSv4 ACLs, `listxattr`, `OPEN_DOWNGRADE`, `splice`.
+* **Caching**: no close-to-open revalidation (section 10).
 * Several internal locks are still marked `XXX`.
 
 ## 16. Working conventions
@@ -370,5 +417,5 @@ the daemon.
   never pushed to directly and `push --force` is avoided.
 * Commits are signed and carry a `Co-Authored-By` line when written with Claude.
 * A change that fixes a bug comes with a test that fails without the fix.
-* Design documents live in `docs/`; the NFSv4 document is kept in step with the
-  code section by section ("as built").
+* Design documents live in `docs/` and describe the code as it is; a change
+  that alters the design updates them in the same pull request.
