@@ -1,6 +1,6 @@
 nfs-fuse NEWS -- release notes, newest first.
 
-Unreleased
+0.3.6 (2027-01-01)
   NFSv3
   * NFSv3 goes through libnfs too: libtirpc, rpcgen and the hand-kept .x files
     are gone.  Only TCP is supported (proto=udp is refused).  NFS_ACL (POSIX
