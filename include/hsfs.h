@@ -204,6 +204,11 @@ struct hsfs_super
 	/* XXX need protected by mutex */
 	unsigned long curr_id;
 
+	/* Set by the FUSE layer: tell the kernel that the data and attributes
+	 * it caches for an inode are out of date (another client changed the
+	 * file).  Never called from the thread of a request. */
+	void (*invalidate)(struct hsfs_super *sb, uint64_t ino);
+
 	/* XXX Should put them into nfs_super */
   struct h3_conn *conn;
   struct h3_conn *acl_conn;

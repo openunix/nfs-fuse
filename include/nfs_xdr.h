@@ -98,6 +98,9 @@ struct nfs_fattr {
 #define NFS_ATTR_FATTR_CHANGE (1U << 17)
 #define NFS_ATTR_FATTR_PRECHANGE (1U << 18)
 #define NFS_ATTR_FATTR_V4_REFERRAL (1U << 19)/* NFSv4 referral */
+/* The attributes come from the reply to a change we made ourselves and carry
+ * no pre-op values: take them over without looking for other writers. */
+#define NFS_ATTR_FATTR_OWNOP (1U << 20)
 
 #define NFS_ATTR_FATTR (NFS_ATTR_FATTR_TYPE \
 	| NFS_ATTR_FATTR_MODE \

@@ -306,6 +306,10 @@ NFSv3 (mountd v3); they are skipped (exit 77) otherwise.
   not client bugs (server-set atime, tests that need a block device, device
   nodes on a `nodev` FUSE mount, handles that survive a remount, two mounts
   expecting kernel cache coherence).
+* `tests/t0027-cache-coherency.sh`: two mounts of one export stand for two
+  clients; a file held open on the first is changed through the second, and
+  the first must not serve its cached data (NFSv3 wcc data of an own write,
+  and a write that keeps size and mtime, seen through the change time).
 * `tests/t0026-nfs3-acl-libnfs.sh`: the ACL round trip. The distribution's
   libnfs has no NFS_ACL client, so the test builds a private copy of
   nfs-fuse with `./configure --with-internal-libnfs` (the submodule

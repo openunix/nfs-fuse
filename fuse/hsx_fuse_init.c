@@ -43,6 +43,11 @@ static void hsx_fuse_init_cap(struct hsfs_super *sb, struct fuse_conn_info *conn
 #ifdef FUSE_CAP_AUTO_INVAL_DATA
 	CHECK_CAP(FUSE_CAP_AUTO_INVAL_DATA);
 #endif
+#ifdef FUSE_CAP_CACHE_SYMLINKS
+	/* a change of a link by another client is seen by nfs_refresh_inode()
+	 * and the cached target is dropped with the notification */
+	CHECK_CAP(FUSE_CAP_CACHE_SYMLINKS);
+#endif
 #ifdef FUSE_CAP_READDIR_PLUS
 	CHECK_CAP(FUSE_CAP_READDIR_PLUS);
 #endif

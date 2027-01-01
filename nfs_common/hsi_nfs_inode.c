@@ -66,11 +66,75 @@ static void nfs_fill_inode(struct hsfs_inode *inode, const struct nfs_fattr *fat
 	inode->i_uid = fattr->uid;
 	inode->i_gid = fattr->gid;
 
+	/* NFSv4 change attribute, to see later whether somebody else wrote */
+	if (fattr->valid & NFS_ATTR_FATTR_CHANGE) {
+		NFS_I(inode)->change_attr = fattr->change_attr;
+		NFS_I(inode)->change_valid = 1;
+	}
+
 	/* the blocks in 512 byte units */
 	if (fattr->valid & (NFS_ATTR_FATTR_V3 | NFS_ATTR_FATTR_V4))
 		inode->i_blocks = nfs_calc_block_size(fattr->du.nfs3.used);
 	else
 		inode->i_blocks = fattr->du.nfs2.blocks;
+}
+
+static int same_time(const struct timespec *a, const struct timespec *b)
+{
+	return a->tv_sec == b->tv_sec && a->tv_nsec == b->tv_nsec;
+}
+
+/*
+ * Did somebody else change the data of this file since we last looked?
+ *
+ * The attributes in @fattr are what the server has now, the inode has what we
+ * took over last.  A difference is our own doing if the reply to one of our
+ * changes says so: NFSv3 sends the attributes from before the change (wcc
+ * data), they are those we have if nobody else came in between.  NFSv4 has a
+ * before value only for directories, so what our own changes return
+ * (NFS_ATTR_FATTR_OWNOP) is taken over without a check.  Anything else (GETATTR,
+ * LOOKUP, OPEN, ...) is compared with what we have: the change attribute for
+ * NFSv4, the size, modification and change time for NFSv3.  (The change time
+ * is there because a write can leave size and modification time as they
+ * were, and the kernel, which looks at those two, cannot see it.  It also
+ * moves for a chmod or a link made by somebody else, which costs a needless
+ * re-read of the file, never a stale one.)
+ *
+ * Only files and symbolic links are checked; what the kernel keeps of a
+ * directory is names and attributes and it drops those by timeout.
+ */
+static int nfs_data_changed_elsewhere(struct hsfs_inode *inode,
+				      const struct nfs_fattr *fattr)
+{
+	struct nfs_inode *nfsi = NFS_I(inode);
+	int v4 = (fattr->valid & NFS_ATTR_FATTR_CHANGE) != 0;
+
+	if (!S_ISREG(inode->i_mode) && !S_ISLNK(inode->i_mode))
+		return 0;
+	if (fattr->valid & NFS_ATTR_FATTR_OWNOP)
+		return 0;
+
+	if (v4) {
+		if (!nfsi->change_valid)
+			return 0;
+		if ((fattr->valid & NFS_ATTR_FATTR_PRECHANGE) &&
+		    fattr->pre_change_attr == nfsi->change_attr)
+			return 0;
+		return fattr->change_attr != nfsi->change_attr;
+	}
+
+	if (nfs_size_to_off_t(fattr->size) == i_size_read(inode) &&
+	    same_time(&fattr->mtime, &inode->i_mtime) &&
+	    same_time(&fattr->ctime, &inode->i_ctime))
+		return 0;	/* nothing changed */
+	if ((fattr->valid & NFS_ATTR_FATTR_PREMTIME) &&
+	    (fattr->valid & NFS_ATTR_FATTR_PRECTIME) &&
+	    (fattr->valid & NFS_ATTR_FATTR_PRESIZE) &&
+	    nfs_size_to_off_t(fattr->pre_size) == i_size_read(inode) &&
+	    same_time(&fattr->pre_mtime, &inode->i_mtime) &&
+	    same_time(&fattr->pre_ctime, &inode->i_ctime))
+		return 0;	/* we made it, nobody came in between */
+	return 1;
 }
 
 /*
@@ -85,6 +149,8 @@ static int nfs_update_inode(struct hsfs_inode *inode, struct nfs_fattr *fattr)
 	if ((inode->i_mode & S_IFMT) != (fattr->mode & S_IFMT))
 		return -ESTALE;
 
+	if (nfs_data_changed_elsewhere(inode, fattr) && inode->sb->invalidate)
+		inode->sb->invalidate(inode->sb, inode->ino);
 	nfs_fill_inode(inode, fattr);
 	return 0;
 }

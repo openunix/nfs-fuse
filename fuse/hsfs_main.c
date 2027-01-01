@@ -591,6 +591,8 @@ int main(int argc, char **argv)
 	if (fuse_session_mount(se, fuse_opts.mountpoint) != 0)
 	    goto err_out3;
 	fuse_daemonize(fuse_opts.foreground);
+	/* after the daemonize: threads do not survive a fork */
+	hsx_inval_start(&super, se);
 
 	if (fuse_opts.singlethread)
 			err = fuse_session_loop(se);
@@ -602,6 +604,7 @@ int main(int argc, char **argv)
 
 		err = fuse_session_loop_mt(se, &config);
 	}
+	hsx_inval_stop(&super);
 	fuse_session_unmount(se);
 err_out3:
 			fuse_remove_signal_handlers(se);

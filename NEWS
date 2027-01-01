@@ -1,6 +1,12 @@
 nfs-fuse NEWS -- release notes, newest first.
 
 Unreleased
+  Caching
+  * A file that another client changed is no longer served from the kernel's
+    cache of this one: the attributes of every reply are compared with those
+    we have (NFSv3: size, mtime, ctime, with the wcc data of our own writes;
+    NFSv4: the change attribute) and the kernel is told to drop the data.
+    Symbolic links are cached by the kernel too (FUSE_CAP_CACHE_SYMLINKS).
   Build
   * FUSE_USE_VERSION is 310 (was 32): libfuse 3.10 or newer is required, and
     ./configure checks for it.
@@ -8,6 +14,7 @@ Unreleased
     contrib/libnfs (8.1.0) and links it in statically; the default is still
     the system's libnfs.  It needs cmake and the checked-out submodule.
   Tests
+  * t0027: cache coherence between two mounts, NFSv3 and NFSv4.
   * t0026: NFSv3 POSIX ACL round trip with libnfs 8.1.0 (skipped unless the
     submodule is checked out).
 

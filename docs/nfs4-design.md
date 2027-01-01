@@ -366,8 +366,12 @@ file opened without one, on the record of the inode if another open has it.
 anonymous stateid (all zeros), in `rsize` chunks.
 
 **Cache coherence.** `FUSE_CAP_AUTO_INVAL_DATA` is requested, and the kernel
-revalidates with the attributes that every reply refreshes. There is no
-close-to-open check on the `change` attribute of `OPEN`.
+revalidates with the attributes that every reply refreshes. The `change`
+attribute of `GETATTR`, `LOOKUP` and `OPEN` replies is compared with the one
+we have, and a difference means another client wrote: the kernel is told to
+drop the cached data (`fuse_lowlevel_notify_inval_inode`, from a thread of
+its own). The attributes of the reply to our own `WRITE` and `SETATTR` are
+taken over without the check, as there is no before value for a file.
 
 ## 9. Recovery after a server restart or lease expiry
 

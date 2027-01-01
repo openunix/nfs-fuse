@@ -1739,8 +1739,23 @@ out:
 };
 
 /* ---- from hsi_nfs3_setattr.c ---- */
+/*
+ * The attributes after a change, with those from before it (wcc_data), so
+ * that nfs_refresh_inode() can tell our change from one of another client.
+ * Returns 0 if the server sent no attributes after the change.
+ */
 int hsi_nfs3_wcc2fattr(struct wcc_data *wcc, struct nfs_fattr *fattr)
 {
+	if (wcc->before.attributes_follow) {
+		struct wcc_attr *w = &wcc->before.pre_op_attr_u.attributes;
+
+		fattr->pre_size = w->size;
+		hsi_nfs3_time2spec(&w->mtime, &fattr->pre_mtime);
+		hsi_nfs3_time2spec(&w->ctime, &fattr->pre_ctime);
+		fattr->valid |= NFS_ATTR_FATTR_PRESIZE |
+				NFS_ATTR_FATTR_PREMTIME |
+				NFS_ATTR_FATTR_PRECTIME;
+	}
 	return hsi_nfs3_post2fattr(&(wcc->after), fattr);
 }
 
@@ -2153,6 +2168,7 @@ int hsi_nfs3_write(struct hsfs_rw_info* winfo)
 	struct WRITE3res res;
 	struct WRITE3resok *resok = NULL;
 	struct h3_rep rep;
+	struct nfs_fattr fattr;
 	int err = 0;
 
 	DEBUG_IN("offset 0x%x size 0x%x", (unsigned int)winfo->rw_off,
@@ -2183,20 +2199,14 @@ int hsi_nfs3_write(struct hsfs_rw_info* winfo)
 		resok = &res.WRITE3res_u.resok;
 		winfo->ret_count = resok->count;
 		DEBUG("hsi_nfs3_write 0x%x done", resok->count);
-		DEBUG("resok->file_wcc.after.attributes_follow: %d", 
-			resok->file_wcc.after.attributes_follow);
-/* 		if(resok->file_wcc.after.attributes_follow) */
-/* 			memcpy(&winfo->inode->attr, */
-/* 				&resok->file_wcc.after.post_op_attr_u.attributes, */
-/* 				sizeof(fattr3)); */
+		/* Our own change: if the attributes from before it are not
+		 * those we have, another client wrote too (and the kernel is
+		 * told that its cache is out of date). */
+		nfs_init_fattr(&fattr);
+		hsi_nfs3_wcc2fattr(&resok->file_wcc, &fattr);
+		nfs_refresh_inode(winfo->inode, &fattr);
 	}else{
 		ERR("hsi_nfs3_write failure: %d", err);
-		DEBUG("res.WRITE3res_u.resfail.file_wcc.after.attributes_follow: %d", 
-			res.WRITE3res_u.resfail.file_wcc.after.attributes_follow);
-/* 		if(res.WRITE3res_u.resfail.file_wcc.after.attributes_follow) */
-/* 			memcpy(&winfo->inode->attr, */
-/* 				&res.write3res_u.resfail.after.post_op_attr_u.attributes, */
-/* 				sizeof(fattr3)); */
 	}
 
 	hsi_nfs3_rep_free(&rep);
