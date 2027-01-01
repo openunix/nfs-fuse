@@ -9,7 +9,11 @@ Bug reports and patches are welcome: https://github.com/openunix/nfs-fuse
 - Build and run the tests: `./autogen.sh && ./configure && make && make check`.
   The NFS tests (t0012 and later) need root, `/dev/fuse` and a running kernel
   NFS server; they are skipped without them. The pjdfstest runs (t0016,
-  t0017) also need `git submodule update --init` and are skipped otherwise.
+  t0017), the xfstests run (t0023) and the NFSv3 ACL test (t0026) also need
+  their submodules (`git submodule update --init contrib/...`, see
+  `contrib/README.md`) and are skipped otherwise.
+- To build with the libnfs of the submodule `contrib/libnfs` instead of the
+  system's: `./configure --with-internal-libnfs` (needs cmake).
 - A change that fixes a bug should come with a test that fails without it.
 - Keep a commit to one change and explain why in the message.
 - New source files start with a licence header and, as the tree gets
