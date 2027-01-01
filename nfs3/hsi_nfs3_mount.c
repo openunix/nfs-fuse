@@ -12,34 +12,20 @@
 #include <arpa/inet.h>
 #include <mntent.h>
 #include <errno.h>
-#include <rpc/rpc.h>
-#include <rpc/rpc_com.h>
-#include <rpc/auth_gss.h>
 
 #include "utils/mount/parse_dev.h"
 
 #include "log.h"
 #include "hsfs.h"
 #include "conn.h"
-#include "nfs3.h"
 #include "hsi_nfs3.h"
-#include "mount.h"
+#include "conn.h"
 #include "xcommon.h"
 #include "fstab.h"
 
 #include <hsfs/err.h>
 
-
-typedef dirpath mntarg_t;
-typedef dirpath umntarg_t;
-typedef struct mountres3 mntres_t;
-
 #define NFS_MOUNT_TCP		0x0001
-
-static clnt_addr_t nfs_server_bak;
-static clnt_addr_t acl_server_bak;
-static int ssize_bak = 0;
-static int rsize_bak = 0;
 
 static int hsi_gethostbyname(const char *hostname, struct sockaddr_in *saddr)
 {
@@ -82,173 +68,6 @@ static int hsi_nfsmnt_check_compat(const struct pmap *nfs_pmap,
 	return 0;
 out_bad:
 	return 1;
-}
-
-static CLIENT *hsi_mnt_openclnt(clnt_addr_t *mnt_server,
-					const unsigned long sb_size,
-					const unsigned long rb_size)
-{
-	struct sockaddr_in *maddr = &mnt_server->saddr;
-	struct pmap *mp = &mnt_server->pmap;
-	CLIENT *clnt = NULL;
-	int fd = RPC_ANYSOCK, ret = 0;
-
-	maddr->sin_port = htons((u_short)mp->pm_port);
-
-	switch (mp->pm_prot) {
-	case IPPROTO_UDP:
-		clnt = clntudp_bufcreate(maddr, mp->pm_prog,	mp->pm_vers,
-					 RETRY_TIMEOUT, &fd,
-					 sb_size, rb_size);
-		break;
-	case IPPROTO_TCP:
-		clnt = clnttcp_create(maddr, mp->pm_prog, mp->pm_vers,
-				      &fd, sb_size, rb_size);
-		break;
-	default:
-		ERR("Not supported protocol: %lu.", mp->pm_prot);
-		goto out;
-		break;
-	}
-
-	if (!clnt) {
-		ret = rpc_createerr.cf_error.re_errno;
-		ERR("Create client failed: %d.", ret);
-		goto out;
-	}
-
-	/* try to mount hostname:dirname */
-	clnt->cl_auth = authunix_create_default();
-	if (!clnt->cl_auth) {
-		ret = rpc_createerr.cf_error.re_errno;
-		ERR("Create authunix failed: %d.", ret);
-		CLNT_DESTROY(clnt);
-		clnt = NULL;
-	}
-out:
-	return clnt;
-}
-
-static void hsi_mnt_closeclnt(CLIENT *clnt)
-{
-	AUTH_DESTROY(clnt->cl_auth);
-	CLNT_DESTROY(clnt);
-}
-
-static int hsi_nfs3_mount(clnt_addr_t *mnt_server,
-				mntarg_t *mntarg, mntres_t *mntres)
-{
-	struct pmap *msp _U_ = &mnt_server->pmap;
-	mntres_t tres;
-	char *tmp = NULL;
-	fhandle3 *fh = NULL; 
-	CLIENT *clnt = NULL;
-	int ret = 0;
-
-	DEBUG_IN("mount dir(%s) from (%s:%d) with (%lu, %lu, %lu, %lu).",
-		*mntarg, *(mnt_server->hostname), mnt_server->saddr.sin_port,
-		msp->pm_prog, msp->pm_vers, msp->pm_prot, msp->pm_port);
-
-	clnt = hsi_mnt_openclnt(mnt_server, MNT_SENDBUFSIZE, MNT_RECVBUFSIZE);
-	if (!clnt) {
-		ret = -1;
-		goto out;
-	}
-
-	memset(&tres, 0, sizeof(tres));
-	ret = clnt_call(clnt, MOUNTPROC3_MNT,
-			 (xdrproc_t) xdr_dirpath, (caddr_t) mntarg,
-			 (xdrproc_t) xdr_mountres3, (caddr_t) &tres,
-			 TIMEOUT);
-	if (ret != RPC_SUCCESS) {
-		ERR("Get root fh failed: %d.", ret);
-	}
-
-	/* copy filehandle to mntrest */
-	fh = &(tres.mountres3_u.mountinfo.fhandle);
-	tmp = malloc(fh->fhandle3_len);
-
-	if (tmp == NULL) {
-		ret = ENOMEM;
-	} else {
-		memcpy(tmp , fh->fhandle3_val, fh->fhandle3_len);
-		*mntres = tres;
-		mntres->mountres3_u.mountinfo.fhandle.fhandle3_val = tmp;
-	}
-
-	clnt_freeres(clnt, (xdrproc_t) xdr_mountres3, (caddr_t) &tres);
-
-	hsi_mnt_closeclnt(clnt);
-
-	DEBUG_OUT("(%d)", ret);
-out:
-	return ret;
-}
-
-static int hsi_nfs3_unmount(clnt_addr_t *mnt_server, umntarg_t *umntarg)
-{
-	struct pmap *msp _U_ = &mnt_server->pmap;
-	CLIENT *clnt = NULL;
-	int ret = 0;
-
-	DEBUG_IN("umount dir(%s) from (%s:%d) with (%lu, %lu, %lu, %lu).",
-		*umntarg, *(mnt_server->hostname), mnt_server->saddr.sin_port,
-		msp->pm_prog, msp->pm_vers, msp->pm_prot, msp->pm_port);
-
-	clnt = hsi_mnt_openclnt(mnt_server, MNT_SENDBUFSIZE, MNT_RECVBUFSIZE);
-	if (!clnt) {
-		ret = -1;
-		goto out;
-	}
-
-	ret = clnt_call(clnt, MOUNTPROC_UMNT,
-			(xdrproc_t)xdr_dirpath, (caddr_t)umntarg,
-			(xdrproc_t)xdr_void, NULL,
-			TIMEOUT);
-	if (ret != RPC_SUCCESS) {
-		ERR("Get root fh failed: %d.", ret);
-	}
-
-	hsi_mnt_closeclnt(clnt);
-
-	DEBUG_OUT("%s", ".");
-out:
-	return ret;
-}
-
-static CLIENT *hsi_nfs3_clnt_create(clnt_addr_t *nfs_server,
-						int ssize, int rsize)
-{
-	CLIENT *clnt = NULL;
-	static char clnt_res;
-	int ret = 0;
-
-	clnt = hsi_mnt_openclnt(nfs_server, ssize, rsize);
-	if (!clnt)
-		goto out;
-
-	memset(&clnt_res, 0, sizeof(clnt_res));
-	ret = clnt_call(clnt, NULLPROC,
-			 (xdrproc_t)xdr_void, (caddr_t)NULL,
-			 (xdrproc_t)xdr_void, (caddr_t)&clnt_res,
-			 TIMEOUT);
-	if (ret) {
-		ERR("Ping remote NFSv3 failed: %d.", ret);
-		hsi_mnt_closeclnt(clnt);
-		clnt = NULL;
-		goto out;
-	};
-
-	ssize_bak = ssize;
-	rsize_bak = rsize;
-	if (nfs_server->pmap.pm_prog == NFS_PROGRAM)
-		nfs_server_bak = *nfs_server;
-	else if (nfs_server->pmap.pm_prog == NFS_ACL_PROGRAM)
-		acl_server_bak = *nfs_server;
-	else
-		ERR("Bad nfs server.");
-out:
-	return clnt;
 }
 
 static int hsi_nfs3_parse_options(char *old_opts, struct hsfs_super *super,
@@ -520,14 +339,8 @@ void hsi_validate_mount_data(struct hsfs_super *super, clnt_addr_t *ms,
 	if (!np->pm_prot)
 		np->pm_prot = IPPROTO_TCP;
 
-	/* initial as __rpc_get_t_size at libtirpc */
-	if (np->pm_prot == IPPROTO_TCP) {
-		super->rsize = super->wsize = 64 * 1024;
-	} else if (np->pm_prot == IPPROTO_UDP) {
-		super->rsize = super->wsize = UDPMSGSIZE;
-	} else {
-		super->rsize = super->wsize = RPC_MAXDATASIZE;
-	}
+	/* TCP only: the I/O size is what a TCP connection of libtirpc used */
+	super->rsize = super->wsize = 64 * 1024;
 
 	/* init retry */
 	if (*retry == -1) {
@@ -590,30 +403,26 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	char hostdir[1024] = {};
 	char *hostname, *dirname, *old_opts;
 	char new_opts[1024] = {};
-	clnt_addr_t mnt_server = { 
-		.hostname = &hostname 
+	clnt_addr_t mnt_server = {
+		.hostname = &hostname
 	};
-	clnt_addr_t nfs_server = { 
-		.hostname = &hostname 
-	};
-	clnt_addr_t acl_server = {
+	clnt_addr_t nfs_server = {
 		.hostname = &hostname
 	};
 
-	struct sockaddr_in *nfs_saddr = &nfs_server.saddr;
 	struct pmap  *mnt_pmap = &mnt_server.pmap,
 		     *nfs_pmap = &nfs_server.pmap;
 	struct pmap  save_mnt, save_nfs;
 
-	mntres_t mntres;
-	
+	uint8_t *rootfh = NULL;
+	uint32_t rootfhlen = 0;
+	int mntstatus = 0;
+
 	int retry = 0, ret = -1;
-	char *s = NULL;
 	time_t timeout, t;
 
 	DEBUG_IN("(%s, %s)", spec, udata);
 
-	memset(&mntres, 0, sizeof(mntres));
 	if (strlen(spec) >= sizeof(hostdir)) {
 		ERR("%s: excessively long host:dir argument.", progname);
 		goto fail;
@@ -626,7 +435,6 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 		goto fail;
 
 	/* add IP address to mtab options for use when unmounting */
-	s = inet_ntoa(nfs_saddr->sin_addr);
 
 	old_opts = udata;
 	if (!old_opts)
@@ -643,6 +451,11 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 
 	/* Set default options, call after hsi_nfs3_parse_options. */
 	hsi_validate_mount_data(super, &mnt_server, &nfs_server, &retry);
+
+	if (nfs_pmap->pm_prot == IPPROTO_UDP || mnt_pmap->pm_prot == IPPROTO_UDP) {
+		ERR("%s: proto=udp is not supported, use tcp.", progname);
+		goto fail;
+	}
 
 	if (verbose) {
 		INFO("rsize = %d, wsize = %d, timeo = %d, retrans = %d",
@@ -671,32 +484,30 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 				val = 30;
 		}
 
-		ret = hsi_nfs3_mount(&mnt_server, &dirname, &mntres);
-		if (!ret) {
+		ret = hsi_nfs3_mnt(hostname, mnt_pmap->pm_port, super->timeo,
+				   dirname, &rootfh, &rootfhlen, &mntstatus);
+		if (!ret && !mntstatus) {
 			/* success! */
 			break;
+		}
+		if (!ret) {
+			ERR("%s: %s:%s failed, reason given by server: %d.",
+					progname, hostname, dirname, mntstatus);
+			goto fail;
 		}
 
 		memcpy(nfs_pmap, &save_nfs, sizeof(*nfs_pmap));
 		memcpy(mnt_pmap, &save_mnt, sizeof(*mnt_pmap));
 
 		if (hsfs_opts->fg) {
-			switch(rpc_createerr.cf_stat){
-			case RPC_TIMEDOUT:
-				break;
-			case RPC_SYSTEMERROR:
-				if (errno == ETIMEDOUT)
-					break;
-			default:
-				ERR("Mount failed for rpcerr: %d.",
-					rpc_createerr.cf_stat);
+			if (ret != ETIMEDOUT) {
+				ERR("Mount failed: %d.", ret);
 				goto fail;
 			}
 
 			t = time(NULL);
 			if (t >= timeout) {
-				ERR("Mount failed for rpcerr: %d, timeout.",
-					rpc_createerr.cf_stat);;
+				ERR("Mount failed: %d, timeout.", ret);
 				goto fail;
 			}
 			ERR("Mount failed%d.", ret);
@@ -708,43 +519,40 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	}
 
 	/* nfs3 client */
-	super->clntp = hsi_nfs3_clnt_create(&nfs_server, super->wsize,
-						super->rsize);
-	if (super->clntp == NULL) {
+	ret = hsi_nfs3_conn_open(&super->conn, hostname, nfs_pmap->pm_port,
+				 NFS_PROGRAM, NFS_V3, super->timeo);
+	if (ret) {
+		ERR("Connect to the NFSv3 server failed: %d.", ret);
+		goto umnt_fail;
+	}
+	ret = hsi_nfs3_conn_null(super->conn);
+	if (ret) {
+		ERR("Ping remote NFSv3 failed: %d.", ret);
 		goto umnt_fail;
 	}
 
+#ifdef HAVE_RPC_NFSACL3
 	/* acl client */
-	memcpy(&acl_server, &nfs_server, sizeof(acl_server));
-	acl_server.pmap.pm_prog = NFS_ACL_PROGRAM;
-	acl_server.pmap.pm_vers = NFS_ACL_V3;
-	super->acl_clntp = hsi_nfs3_clnt_create(&acl_server, super->wsize,
-						super->rsize);
-	if (super->acl_clntp == NULL)
+	if (hsi_nfs3_conn_open(&super->acl_conn, hostname, nfs_pmap->pm_port,
+			       NFSACL_PROGRAM, NFSACL_V3, super->timeo) ||
+	    hsi_nfs3_conn_null(super->acl_conn)) {
+		hsi_nfs3_conn_close(super->acl_conn);
+		super->acl_conn = NULL;
 		INFO("Not supported ACL.");
+	}
+#else
+	INFO("NFS_ACL is disabled: this libnfs has no client for it.");
+#endif
 
 	/* root filehandle */
 	{
-		mountres3_ok *mountres;
-		fhandle3 *fhandle;
-		int n_flavors, *flavor;
-		if (mntres.fhs_status != 0) {
-			ERR("%s: %s:%s failed, reason given by server: %d.",
-					progname, hostname, dirname,
-					mntres.fhs_status);
-			goto fail;
-		}
+		nfs_fh3 fh3;
 
-		mountres = &mntres.mountres3_u.mountinfo;
-		n_flavors = mountres->auth_flavors.auth_flavors_len;
-		flavor = mountres->auth_flavors.auth_flavors_val;
-		/* skip flavors */
-
-		fhandle = &mntres.mountres3_u.mountinfo.fhandle;
-		if (hsi_fill_super(super, (nfs_fh3 *)fhandle))
+		fh3.data.data_len = rootfhlen;
+		fh3.data.data_val = (char *)rootfh;
+		if (hsi_fill_super(super, &fh3))
 			goto umnt_fail;
-
-		free(mntres.mountres3_u.mountinfo.fhandle.fhandle3_val);
+		free(rootfh);
 	}
 
 	DEBUG_OUT("Success. %d", 0);
@@ -752,15 +560,14 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	return 0;
 
 umnt_fail:
-	free(mntres.mountres3_u.mountinfo.fhandle.fhandle3_val);
-	if (super->acl_clntp)
-		clnt_destroy(super->acl_clntp);
-
-	clnt_destroy(super->clntp);
-	hsi_nfs3_unmount(&mnt_server, &dirname);
+	free(rootfh);
+	hsi_nfs3_conn_close(super->acl_conn);
+	hsi_nfs3_conn_close(super->conn);
+	super->acl_conn = super->conn = NULL;
+	hsi_nfs3_umnt(hostname, mnt_pmap->pm_port, super->timeo, dirname);
 fail:
 	DEBUG_OUT("Failed with %d", ret);
-	return ret;
+	return ret ? ret : -1;
 }
 
 int nfs3_do_unmount(struct hsfs_cmdline_opts *hsfs_opts,
@@ -768,85 +575,17 @@ int nfs3_do_unmount(struct hsfs_cmdline_opts *hsfs_opts,
 {
 	char hostdir[1024] = {};
 	char *hostname, *dirname;
-	clnt_addr_t mnt_server = { 
-		.hostname = &hostname 
-	};
-	
-	struct pmap *ump = &mnt_server.pmap;
 
 	strcpy(hostdir, hsfs_opts->spec);
 	if (!nfs_parse_devname(hostdir, &hostname, &dirname))
 		return -1;
 
-	CLNT_DESTROY(super->clntp);
-
-	memcpy(&mnt_server.saddr, &super->addr, sizeof(struct sockaddr_in));
-	ump->pm_prog = MOUNTPROG;
-	ump->pm_vers = MOUNTVERS_NFSV3;
-	if (super->flags & NFS_MOUNT_TCP) {
-		ump->pm_prot = IPPROTO_TCP;
-	} else {
-		ump->pm_prot = IPPROTO_UDP;
-	}
+	hsi_nfs3_conn_close(super->acl_conn);
+	hsi_nfs3_conn_close(super->conn);
+	super->acl_conn = super->conn = NULL;
 
 	hsfs_iput(super->root);
 
-	return hsi_nfs3_unmount(&mnt_server, &dirname);
-}
-
-
-static CLIENT *hsi_nfs3_clnt_reconnect(struct hsfs_super *sb, CLIENT *clnt)
-{
-	CLIENT **sclnt = NULL;
-	clnt_addr_t *addr_bak = NULL;
-
-	if (clnt == sb->clntp) {
-		sclnt = &sb->clntp;
-		addr_bak = &nfs_server_bak;
-	} else if (sb->acl_clntp && clnt == sb->acl_clntp) {
-		sclnt = &sb->acl_clntp;
-		addr_bak = &acl_server_bak;
-	} else
-		ERR("Bad client point.");
-
-	hsi_mnt_closeclnt(clnt);
-	clnt = hsi_nfs3_clnt_create(addr_bak, ssize_bak, ssize_bak);
-	if (clnt)
-		*sclnt = clnt;
-
-	return clnt;
-}
-
-int hsi_nfs3_clnt_call(struct hsfs_super *sb, CLIENT *clnt,
-				unsigned long procnum,
-				xdrproc_t inproc, char *in,
-				xdrproc_t outproc, char *out)
-{
-	struct timeval tout = {sb->timeo / 10, sb->timeo % 10 * 100000};
-	enum clnt_stat st = RPC_SUCCESS;
-	int rtry = 0, ret = 0;
-retry:
-	ret = 0;
-	st = clnt_call(clnt, procnum, inproc, in, outproc, out, tout);
-	if (st != RPC_SUCCESS) {
-		ret = hsi_rpc_stat_to_errno(clnt);
-
-		if (rtry >= 5) {
-			ERR("Have retry %d times, break!", rtry);
-		}else if (ret == EAGAIN) {
-			sleep(1);
-			rtry++;
-			goto retry;
-		} else if (ret == ENOTCONN || ret == ECONNRESET) {
-			clnt = hsi_nfs3_clnt_reconnect(sb, clnt);
-			if (clnt != NULL) {
-				rtry++;
-				goto retry;
-			}
-		}
-
-		ERR("Sending rpc request failed: %d(%d).", st, ret);
-	}
-
-	return ret;
+	hsi_nfs3_umnt(hostname, 0, super->timeo, dirname);
+	return 0;
 }

@@ -53,7 +53,7 @@ test that the server's file system cannot do (section 14).
 | `fuse/` | `hsfs_main.c` (command line, FUSE session, signal handling) and one `hsx_fuse_<op>.c` per FUSE operation. Protocol independent. |
 | `lib/` | `hsfs_nfs.c` (mount and unmount, picks the protocol), `hsfs_inode.c` (the inode cache). |
 | `nfs_common/` | `hsi_nfs_inode.c`: inode code shared by both protocols (file handle to inode, attribute refresh). |
-| `nfs3/` | NFSv3 client: one `hsi_nfs3_<op>.c` per operation, the mount protocol, NFS_ACL (`acl3.x`, `hsi_acl3.c`), fstab parsing. Uses libtirpc. |
+| `nfs3/` | NFSv3 client: one `hsi_nfs3_<op>.c` per operation, the mount protocol, NFS_ACL (`hsi_acl3.c`, `hsi_nfs3_getxattr.c`), fstab parsing, and `hsi_nfs3_rpc.c` (transport on libnfs). See [nfs3-libnfs-design.md](nfs3-libnfs-design.md). |
 | `nfs4/` | NFSv4.0 client: `hsi_nfs4.c` (operations, attribute encoding) and `hsi_nfs4_rpc.c/.h` (COMPOUNDs, client ID, open state, lease). Uses libnfs only as a transport. |
 | `include/` | Shared headers. `hsfs.h` (core structures), `hsfs_nfs_ops.h` (dispatch table), `hsx_fuse.h` (FUSE helpers). |
 | `utils/mount/` | Device-string parsing taken from nfs-utils (`server:/path`, IPv6, etc.). |
@@ -91,7 +91,7 @@ the protocol side ("i" for implementation).
                        +----------------------+----------------------+
                        |                                             |
                 nfs3/  hsi_nfs3_*.c                          nfs4/  hsi_nfs4.c
-                tirpc client calls                           nfs4/  hsi_nfs4_rpc.c
+                libnfs client calls                          nfs4/  hsi_nfs4_rpc.c
                 MOUNT, NFS, NFS_ACL programs                 COMPOUNDs, state, lease
                        |                                             |
                        |                                      libnfs (transport only)
@@ -144,7 +144,7 @@ All in `include/hsfs.h`.
 
 **`struct hsfs_super`** is one mounted file system: the two inode hash tables,
 the dispatch table (`nops`), the protocol's private data (`private`: the libnfs
-context for NFSv4, tirpc clients for NFSv3), the negotiated `rsize`/`wsize`, and
+context for NFSv4, libnfs connections for NFSv3), the negotiated `rsize`/`wsize`, and
 the timeouts and attribute-cache times from the mount options. The code
 assumes **one mount per process**; the NFSv4 state is a process global.
 
@@ -232,10 +232,11 @@ code calls back into.
 ## 8. NFSv3
 
 `nfs3/`. Straightforward RPC mapping: each operation builds the XDR arguments
-(generated from `.x` files at build time), calls through the tirpc `CLIENT`, and
-converts the `fattr3` in the reply to the inode. The MOUNT protocol and portmap
+(libnfs's types), calls through `hsi_nfs3_call()` (libnfs, one request in flight per
+connection, the reply copied out in the callback), and converts the `fattr3` in the reply to the inode. The MOUNT protocol and portmap
 are used at mount time; the NFS_ACL program (Solaris extension) carries POSIX
-ACLs for `getxattr`/`setxattr`. Retries and timeouts follow `timeo`/`retrans`.
+ACLs for `getxattr`/`setxattr` when libnfs has a client for it (master), and is
+disabled with a 5.0.x libnfs. `proto=udp` is refused. Retries and timeouts follow `timeo`/`retrans`.
 
 Known gaps (see section 15): the root directory listing, `touch -d`, no `COMMIT`
 and no `fsync`/`flush` (writes may be `UNSTABLE` without a later `COMMIT`).
@@ -245,8 +246,7 @@ and no `fsync`/`flush` (writes may be `UNSTABLE` without a later `COMMIT`).
 `nfs4/`, described in full in [nfs4-design.md](nfs4-design.md). In short:
 
 * **Transport.** libnfs only sends COMPOUNDs (`rpc_nfs4_compound_async2`);
-  none of its NFSv4 file API is used. libnfs and tirpc headers clash, so
-  `hsi_nfs4_rpc.c` includes only libnfs headers and `hsi_nfs4.c` only hsfs
+  none of its NFSv4 file API is used. `hsi_nfs4_rpc.c` includes only libnfs headers and `hsi_nfs4.c` only hsfs
   headers; they talk through a plain C interface (`h4_*`, `struct h4_attr`).
   One lock serializes all COMPOUNDs.
 * **Attributes.** The file attributes are encoded and decoded by hand
@@ -297,8 +297,7 @@ revalidation, no delegation, and no change-attribute check beyond that.
   sequence-id lock is held across `OPEN`/`CLOSE` so that sequence ids are used in
   order, and takes `rpc_lock` inside it. The locks of the open-file table and of
   the remembered names are short and never held across an RPC;
-* NFSv3: the tirpc client handles are used from several threads without extra
-  locking beyond what libtirpc provides.
+* NFSv3: each connection has a mutex; one request in flight per connection.
 
 ## 12. Errors
 
@@ -316,9 +315,7 @@ GNU autotools (`./autogen.sh && ./configure && make`).
 | Dependency | Use |
 |---|---|
 | libfuse3 | the FUSE low-level API |
-| libtirpc | ONC RPC for NFSv3 (and `rpcgen` for the `.x` files) |
 | libnfs 5.0.2 or later | NFSv4 transport, public API only ([README.libnfs](../README.libnfs)). |
-| GSSAPI headers | checked at configure time |
 
 CI (`.github/workflows/ubuntu-build.yml`) builds once with the distribution's libnfs-dev and once with the latest upstream libnfs (master) built from source, starts
 `nfs-kernel-server`, and runs `make check` and `make distcheck`.

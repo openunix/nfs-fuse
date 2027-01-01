@@ -62,7 +62,7 @@ int hsi_nfs3_fattr2stat(struct fattr3 *attr, struct stat *st)
 	st->st_nlink = (nlink_t) (attr->nlink);
 	st->st_uid = (uid_t) (attr->uid);
 	st->st_gid = (gid_t) (attr->gid);
-	st->st_rdev = makedev(attr->rdev.major, attr->rdev.minor);
+	st->st_rdev = makedev(attr->rdev.specdata1, attr->rdev.specdata2);
 	st->st_size = (off_t) (attr->size);
 	st->st_blksize = 0; /* ignored now */
 	st->st_blocks = (blkcnt_t) (attr->used / 512);

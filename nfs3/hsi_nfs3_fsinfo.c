@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
+#include <string.h>
 #include <stdio.h>
 
 #include "hsi_nfs3.h"
 #include "log.h"
+#include "hsi_nfs3_rpc.h"
 
 static inline void hsi_fsinfo_to_super(struct hsfs_super *super, 
-					struct fsinfo3resok *fsinfo)
+					FSINFO3resok *fsinfo)
 {
 	if (super->rsize == 0)
 		super->rsize = hsfs_block_size(fsinfo->rtpref, NULL);
@@ -45,16 +47,16 @@ static inline void hsi_fsinfo_to_super(struct hsfs_super *super,
 
 int hsi_nfs3_fsinfo(struct hsfs_super *sb, nfs_fh3 *fh, struct nfs_fattr *fattr)
 {
-	CLIENT *clnt = sb->clntp;
-	fsinfo3res res;
+	struct h3_rep rep;
+	FSINFO3args args;
+	FSINFO3res res;
 	int ret = 0;
 
 	DEBUG_IN("(%p, %p, %p)", sb, fh, fattr);
        
-	memset(&res, 0, sizeof(res));
-	ret = hsi_nfs3_clnt_call(sb, clnt, NFSPROC3_FSINFO,
-			(xdrproc_t)xdr_nfs_fh3, (char *)fh,
-			(xdrproc_t)xdr_fsinfo3res, (char *)&res);
+	memset(&args, 0, sizeof(args));
+	args.fsroot = *fh;
+	ret = hsi_nfs3_call(sb, NFSPROC3_FSINFO, &args, &res, &rep);
 
 	if (ret)
 		goto out;
@@ -65,13 +67,13 @@ int hsi_nfs3_fsinfo(struct hsfs_super *sb, nfs_fh3 *fh, struct nfs_fattr *fattr)
 		goto fres;
 	}
 
-	hsi_fsinfo_to_super(sb, &res.fsinfo3res_u.resok);
-	hsi_nfs3_post2fattr(&res.fsinfo3res_u.resok.obj_attributes, fattr);
+	hsi_fsinfo_to_super(sb, &res.FSINFO3res_u.resok);
+	hsi_nfs3_post2fattr(&res.FSINFO3res_u.resok.obj_attributes, fattr);
 	if (!(fattr->valid & NFS_ATTR_FATTR))
 		ret = hsi_nfs3_do_getattr(sb, fh, fattr, NULL);
 
 fres:
-	clnt_freeres(clnt, (xdrproc_t)xdr_fsinfo3res, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
 out:
 	DEBUG_OUT("(%d)", ret);
 

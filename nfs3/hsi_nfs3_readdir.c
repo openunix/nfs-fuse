@@ -18,9 +18,12 @@
  * along with HSFS.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <stdlib.h>
+#include <string.h>
 #include "hsfs.h"
 #include "hsi_nfs3.h"
 #include "log.h"
+#include "hsi_nfs3_rpc.h"
 
 
 static void __get_cookie_verf(struct hsfs_inode *inode, cookieverf3 *verf)
@@ -91,9 +94,9 @@ int hsi_nfs3_readdir(struct hsfs_inode *parent, unsigned int count, uint64_t coo
 		     struct hsfs_readdir_ctx **ctx)
 {
 	struct hsfs_super *sb = parent->sb;
-	CLIENT *clntp = sb->clntp;
-	struct readdir3args args;
-	struct readdir3res res;
+	struct h3_rep rep;
+	READDIR3args args;
+	READDIR3res res;
 	struct entry3 *entry;
 	struct dirlist3 *dlist;
 	struct nfs_fattr fattr;
@@ -102,15 +105,13 @@ int hsi_nfs3_readdir(struct hsfs_inode *parent, unsigned int count, uint64_t coo
 
 	DEBUG_IN("(Cookie 0x%llx, Count %d)", cookie, count);
 	
-	memset(&res, 0, sizeof(res));
+	memset(&args, 0, sizeof(args));
 	args.cookie = cookie;
 	__get_cookie_verf(parent, &args.cookieverf);
 	args.count = count;
 	hsi_nfs3_getfh3(parent, &args.dir);
 	
-	err = hsi_nfs3_clnt_call(sb, clntp, NFSPROC3_READDIR,
-				 (xdrproc_t)xdr_readdir3args, (char *)&args,
-				 (xdrproc_t)xdr_readdir3res, (char *)&res);
+	err = hsi_nfs3_call(sb, NFSPROC3_READDIR, &args, &res, &rep);
 	if (err)
 		goto out1;
 	
@@ -121,13 +122,13 @@ int hsi_nfs3_readdir(struct hsfs_inode *parent, unsigned int count, uint64_t coo
 	}
 
 	nfs_init_fattr(&fattr);
-	hsi_nfs3_post2fattr(&res.readdir3res_u.resok.dir_attributes, &fattr);
+	hsi_nfs3_post2fattr(&res.READDIR3res_u.resok.dir_attributes, &fattr);
 	err = nfs_refresh_inode(parent, &fattr);
 	if (err)
 		goto out2;
-	__set_cookie_verf(parent, &res.readdir3res_u.resok.cookieverf);
+	__set_cookie_verf(parent, &res.READDIR3res_u.resok.cookieverf);
 
-	dlist = &res.readdir3res_u.resok.reply;
+	dlist = &res.READDIR3res_u.resok.reply;
 	entry = dlist->entries;
 	*ctx = NULL;
 
@@ -143,7 +144,7 @@ int hsi_nfs3_readdir(struct hsfs_inode *parent, unsigned int count, uint64_t coo
 		ecount++;
 	}
 	/* We ignore dlist->eof here because Fuse don't need it. */
-	clnt_freeres(clntp, (xdrproc_t)xdr_readdir3res, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
 	DEBUG_OUT("Success with %d entries", ecount);
 	return 0;
 
@@ -151,7 +152,7 @@ out3:
 	__free_ctx(*ctx);
 	ctx = NULL;
 out2:
-	clnt_freeres(clntp, (xdrproc_t)xdr_readdir3res, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
 out1:
 	DEBUG_OUT("Failed with error %d", err);
 	return err;
@@ -162,19 +163,19 @@ int hsi_nfs3_readdir_plus(struct hsfs_inode *parent, unsigned int count,
 			  unsigned int maxcount)
 {
 	struct hsfs_super *sb = parent->sb;
-	CLIENT *clntp = sb->clntp;
+	struct h3_rep rep;
 	struct hsfs_readdir_ctx *temp_hrc = NULL; 
 	struct dirlistplus3 *dlist;
 	struct entryplus3 *entry;
-	struct readdirplus3args args;
-	struct readdirplus3res res;
+	READDIRPLUS3args args;
+	READDIRPLUS3res res;
 	int err, ecount = 0;
 	struct nfs_fattr fattr;
 
 	DEBUG_IN("P_I(%p), count(%d), cookie(0x%llx)", parent, count, 
 		 cookie);
 
-	memset(&res, 0, sizeof(res));
+	memset(&args, 0, sizeof(args));
 	args.cookie = cookie;
 	__get_cookie_verf(parent, &args.cookieverf);
 	args.dircount = count;
@@ -182,25 +183,23 @@ int hsi_nfs3_readdir_plus(struct hsfs_inode *parent, unsigned int count,
 		
 	args.maxcount = maxcount;
 	
-	err = hsi_nfs3_clnt_call(sb, clntp, NFSPROC3_READDIRPLUS,
-				(xdrproc_t)xdr_readdirplus3args, (char *)&args,
-				(xdrproc_t)xdr_readdirplus3res, (char *)&res);
-		if (err)
-			goto out;
+	err = hsi_nfs3_call(sb, NFSPROC3_READDIRPLUS, &args, &res, &rep);
+	if (err)
+		goto out;
 
-		if (NFS3_OK != res.status) {
-			ERR("Call NFS3 Server failure:(%d).\n", res.status);
-			err = hsi_nfs3_stat_to_errno(res.status);
-			goto out2;
-		}
+	if (NFS3_OK != res.status) {
+		ERR("Call NFS3 Server failure:(%d).\n", res.status);
+		err = hsi_nfs3_stat_to_errno(res.status);
+		goto out2;
+	}
 	nfs_init_fattr(&fattr);
-	hsi_nfs3_post2fattr(&res.readdirplus3res_u.resok.dir_attributes, &fattr);
+	hsi_nfs3_post2fattr(&res.READDIRPLUS3res_u.resok.dir_attributes, &fattr);
 	err = nfs_refresh_inode(parent, &fattr);
 	if (err)
 		goto out2;
-	__set_cookie_verf(parent, &res.readdirplus3res_u.resok.cookieverf);
+	__set_cookie_verf(parent, &res.READDIRPLUS3res_u.resok.cookieverf);
 
-	dlist = &res.readdirplus3res_u.resok.reply;
+	dlist = &res.READDIRPLUS3res_u.resok.reply;
 	entry = dlist->entries;
 	*ctx = NULL;
 
@@ -219,7 +218,7 @@ int hsi_nfs3_readdir_plus(struct hsfs_inode *parent, unsigned int count,
 		
 		nfs_init_fattr(&fattr);
 		hsi_nfs3_post2fattr(&entry->name_attributes, &fattr);
-		if (entry->name_handle.present) {
+		if (entry->name_handle.handle_follows) {
 			nfs_copy_fh3(&name_fh,
 				     entry->name_handle.post_op_fh3_u.handle.data.data_len,
 				     entry->name_handle.post_op_fh3_u.handle.data.data_val);
@@ -248,81 +247,15 @@ int hsi_nfs3_readdir_plus(struct hsfs_inode *parent, unsigned int count,
 		entry = entry->nextentry;
 	}
 	/* We ignore dlist->eof here because Fuse don't need it. */
-		clnt_freeres(clntp, (xdrproc_t)xdr_readdirplus3res,(char*)&res);
+	hsi_nfs3_rep_free(&rep);
 	DEBUG_OUT("with %d entries returned.", ecount);
 	return 0;
 out3:
 	__free_ctx(*ctx);
 	*ctx = NULL;
 out2:
-	clnt_freeres(clntp, (xdrproc_t)xdr_readdirplus3res, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
 out:
 	DEBUG_OUT("with error %d.", err);
 	return err;
 }
-
-#ifdef HSFS_NFS3_TEST
-int main(int argc, char *argv[])
-{
-	char *svraddr = NULL;
-	CLIENT *clntp = NULL;
-	char *fpath = NULL;
-	size_t fhLen = 0;
-    	unsigned char *fhvalp = NULL;
-	struct hysfattr3 *fattrp = NULL;
-	struct hsfs_inode *parent = NULL;
-	struct hsfs_readdir_ctx *hrc = NULL;
-	struct rpc_err rerr;
-	size_t *dircount = NULL;
-	size_t maxcount = 0;
-	struct timeval to = {10, 0};
-	enum clnt_stat st;
-	int err = 0;
-
-	svraddr = argv[1];
-	fpath = argv[2];
-	
-	err = map_path_to_nfs3fh(svraddr, fpath, &fhLen, &fhvalp);
-	if(err)
-	{
-	  printf("Map path to nfs3fh failed.");
-	  goto out;
-	}
-	
-	clntp = clnt_create(svraddr, NFS_PROGRAM, NFS_V3, "tcp");
-	if (NULL == clntp) {
-		err = 3;
-		printf("Create client failed.");
-		goto out;
-	} 
-	
-	parent = (struct hsfs_inode*)malloc(sizeof(struct hsfs_inode));
-	hrc = (struct hsfs_readdir_ctx*)malloc(sizeof(struct hsfs_readdir_ctx));
-	memset(hrc, 0, sizeof(struct hsfs_readdir_ctx));
-	parent->sb = (struct hsfs_super*)malloc(sizeof(struct hsfs_super));
-	parent->sb->clntp = clntp;
-	parent->fh.data.data_val = fhvalp ;
-	parent->fh.data.data_len = fhLen;
-	maxcount = 8192;
-	err = hsi_nfs3_readdir(parent, hrc, dircount, maxcount);
-	if (err) {
-		ERR("Call RPC Server failure:%s", clnt_sperrno(err));
-                clnt_geterr(parent->sb->clntp, &rerr);
-                err = rerr.re_errno;
-		goto out;
-	}
-	
-	while(hrc->next != NULL){	
-		printf("the cookieverf is 0x%llx.\n", 
-			*(long long *)hrc->next->cookieverf);
-		printf("the name of entry is %s, the offset is %d.\n", 
-			hrc->next->name, hrc->next->off);
-		hrc = hrc->next;
-	}
-
-out:
-	if (NULL != clntp)
-		clnt_destroy(clntp);
-	exit(err);
-}
-#endif /* HSFS_NFS3_TEST */

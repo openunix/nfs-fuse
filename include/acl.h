@@ -49,6 +49,12 @@
 #define NFS_DFACL		0x0004
 #define NFS_DFACLCNT		0x0008
 
+/* the same bits, as the NFS_ACL protocol calls them */
+#define NA_ACL			NFS_ACL
+#define NA_ACLCNT		NFS_ACLCNT
+#define NA_DFACL		NFS_DFACL
+#define NA_DFACLCNT		NFS_DFACLCNT
+
 /* permissions in the e_perm field */
 #define ACL_READ		(0x04)
 #define ACL_WRITE		(0x02)

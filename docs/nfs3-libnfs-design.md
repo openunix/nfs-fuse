@@ -1,6 +1,9 @@
 # NFSv3 on libnfs: replacing the libtirpc client
 
-Status: **proposal** (nothing of this is implemented). Author: Claude, for
+Status: **implemented** in one change (steps 2 to 5 of section 10, with the
+transport inside `nfs3/hsi_nfs3_rpc.c`: one generic `hsi_nfs3_call()` that copies
+the reply out by encoding it again into memory owned by the caller, instead of
+one `h3_*` function per procedure). Author: Claude, for
 review by the maintainers. Related: [design.md](design.md) section 8,
 [nfs4-design.md](nfs4-design.md) sections 9 and 10, issues #17 (global RPC
 lock), #37 (NFSv4.1/4.2), #9 (mount options), #29 (pjdfstest over NFSv3).

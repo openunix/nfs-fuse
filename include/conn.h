@@ -1,20 +1,21 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* 
- * conn.h -- Connection routines for NFS mount / umount code.
- *
- * 2006-06-06 Amit Gud <agud@redhat.com>
- * - Moved code snippets here from util-linux/mount
+/*
+ * conn.h -- Connection parameters of the NFSv3 mount (formerly the tirpc
+ * connection routines of util-linux/mount, 2006 Amit Gud <agud@redhat.com>).
  */
 
 #ifndef _CONN_H
 #define _CONN_H
 
-#include <rpc/rpc.h>
-#include <rpc/pmap_prot.h>
-#include <rpc/clnt.h>
+#include <netinet/in.h>
 
-#define MNT_SENDBUFSIZE ((u_int)2048)
-#define MNT_RECVBUFSIZE ((u_int)1024)
+/* What the mount options say about a program: version, protocol, port */
+struct pmap {
+	unsigned long pm_prog;
+	unsigned long pm_vers;
+	unsigned long pm_prot;
+	unsigned long pm_port;
+};
 
 typedef struct {
 	char **hostname;
@@ -22,9 +23,9 @@ typedef struct {
 	struct pmap pmap;
 } clnt_addr_t;
 
-/* RPC call timeout values */
-static const struct timeval TIMEOUT = { 20, 0 };
-static const struct timeval RETRY_TIMEOUT = { 3, 0 };
+#define MOUNTPROG		100005
+#define MOUNTVERS_NFSV3		3
+#define NFS_ACL_PROGRAM		100227
+#define NFS_ACL_V3		3
 
 #endif /* _CONN_H */
-

@@ -23,16 +23,18 @@
 int hsi_nfs3_do_getattr(struct hsfs_super *sb, struct nfs_fh3 *fh,
 			struct nfs_fattr *fattr, struct stat *st)
 {
-	struct getattr3res res;
+	struct GETATTR3args args;
+	struct GETATTR3res res;
+	struct h3_rep rep;
 	struct fattr3 *attr = NULL;
 	int err;
 	
 	DEBUG_IN("(%p, %p, %p, %p)", sb, fh, fattr, st);
 
+	memset(&args, 0, sizeof(args));
 	memset(&res, 0, sizeof(res));
-	err = hsi_nfs3_clnt_call(sb, sb->clntp, NFSPROC3_GETATTR,
-				 (xdrproc_t)xdr_nfs_fh3, (caddr_t)fh,
-				(xdrproc_t)xdr_getattr3res, (caddr_t)&res);
+	args.object = *fh;
+	err = hsi_nfs3_call(sb, NFSPROC3_GETATTR, &args, &res, &rep);
 	if (err)
 		goto out_no_free;
 
@@ -42,7 +44,7 @@ int hsi_nfs3_do_getattr(struct hsfs_super *sb, struct nfs_fh3 *fh,
 		goto out;
 	}
 	
-	attr = &res.getattr3res_u.attributes;
+	attr = &res.GETATTR3res_u.resok.obj_attributes;
 	if (fattr){
 		hsi_nfs3_fattr2fattr(attr, fattr);
 		DEBUG("get nfs_fattr(V:%x, U:%u, G:%u, S:%llu, I:%llu)",
@@ -52,7 +54,7 @@ int hsi_nfs3_do_getattr(struct hsfs_super *sb, struct nfs_fh3 *fh,
 		hsi_nfs3_fattr2stat(attr, st);
 	
  out:
-	clnt_freeres(sb->clntp, (xdrproc_t)xdr_getattr3res, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
  out_no_free:
 	DEBUG_OUT("with errno %d.\n", err);
 	return err;

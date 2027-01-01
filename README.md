@@ -7,7 +7,7 @@ Licence: GPL, see [docs/licensing.md](docs/licensing.md). Contributing: [CONTRIB
 
 ## Building
 
-Needs libfuse3, libtirpc, libnfs 5.0.2 or later (`libnfs-dev`; only its public API is used, see [README.libnfs](README.libnfs)) and the GSSAPI headers.
+Needs libfuse3 and libnfs 5.0.2 or later (`libnfs-dev`; only its public API is used, see [README.libnfs](README.libnfs)). NFSv3 ACLs need a libnfs that has the NFS_ACL client (the master branch); with a 5.0.x libnfs they are disabled.
 
     ./autogen.sh && ./configure && make && make check
 

@@ -13,19 +13,11 @@ AM_INIT_AUTOMAKE([subdir-objects])
 # SLES 11SP2 (automake-1.10.1) doesn't have this
 m4_ifdef([AM_SILENT_RULES], [AM_SILENT_RULES([yes])])
 
-TIRPC_HEADERS="-I /usr/include/tirpc"
-AC_SUBST([TIRPC_HEADERS])
-AC_ARG_WITH([tirpc-headers],
-	[AS_HELP_STRING([--with-tirpc-headers=<path>], [Alternative path to tirpc headers])],
-	[TIRPC_HEADERS="-I $withval"])
-
 # Checks for programs.
 AC_USE_SYSTEM_EXTENSIONS
 AC_PROG_CC
 AC_PROG_INSTALL
 AM_PROG_CC_C_O
-AC_PATH_PROG([RPCGEN], [rpcgen])
-AS_IF([test "x$RPCGEN" = "x"], [AC_MSG_ERROR([You need rpcgen to build (package: rpcgen)])])
 # needed by automake >= 1.12 for static libraries (absent in very old automake)
 m4_ifdef([AM_PROG_AR], [AM_PROG_AR])
 
@@ -33,7 +25,6 @@ LT_INIT
 
 # Checks for libraries.
 AC_CHECK_LIB([fuse3], [fuse_session_mount], [], [AC_MSG_ERROR([You need libfuse3 to run.])])
-AC_CHECK_LIB([tirpc], [clnt_tp_create], [], [AC_MSG_ERROR([You need libtirpc to run.])])
 
 # libnfs 5.0.x has rpc_nfs4_compound_async2(), newer ones (the master branch)
 # have rpc_nfs4_compound_task2().
@@ -41,6 +32,15 @@ AC_CHECK_LIB([nfs], [rpc_nfs4_compound_task2],
 	[LIBS="-lnfs $LIBS"
 	 AC_DEFINE([HAVE_RPC_NFS4_COMPOUND_TASK2], [1], [libnfs has rpc_nfs4_compound_task2()])],
 	[AC_CHECK_LIB([nfs], [rpc_nfs4_compound_async2], [], [AC_MSG_ERROR([You need libnfs 5.0.2 or later.])])])
+
+# NFSv3: libnfs 5.0.x has rpc_nfs3_<proc>_async(), newer ones _task().  The
+# NFS_ACL side protocol is in newer ones only; without it ACLs are disabled.
+AC_CHECK_LIB([nfs], [rpc_nfs3_getattr_task],
+	[AC_DEFINE([HAVE_RPC_NFS3_TASK], [1], [libnfs has rpc_nfs3_getattr_task()])],
+	[AC_CHECK_LIB([nfs], [rpc_nfs3_getattr_async], [], [AC_MSG_ERROR([You need libnfs 5.0.2 or later.])])])
+AC_CHECK_LIB([nfs], [rpc_nfsacl3_getacl_task],
+	[AC_DEFINE([HAVE_RPC_NFSACL3], [1], [libnfs has the NFS_ACL client])],
+	[AC_MSG_WARN([libnfs has no NFS_ACL client: NFSv3 ACLs are disabled])])
 
 # Only the public API of libnfs is used (the XDR types, rpc_nfs4_compound_async2,
 # the connection calls), so any 5.0.2 or later will do.
@@ -66,9 +66,6 @@ AC_CHECK_HEADERS([arpa/inet.h fcntl.h libintl.h limits.h memory.h mntent.h netdb
 AC_CHECK_HEADERS([sys/sysmacros.h poll.h utime.h net/if.h sys/statvfs.h])
 
 AC_CHECK_HEADERS([nfsc/libnfs-raw.h])
-
-# libtirpc's rpc/auth_gss.h (used by nfs3/hsi_nfs3_mount.c) includes this
-AC_CHECK_HEADER([gssapi/gssapi.h], [], [AC_MSG_ERROR([You need the GSSAPI headers (package: krb5-devel / libkrb5-dev)])])
 
 # check for sockaddr_storage
 dnl Check if sockaddr structure includes a "ss_family"

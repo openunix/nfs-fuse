@@ -36,6 +36,8 @@ Done:
 * `nfs3/mount.x` and `nfs3/acl3.x` were replaced by descriptions of the MOUNT
   and NFS_ACL protocols written from the wire format; the Sun RPC and CDDL
   texts are no longer in the tree.
+* `nfs3/nfs3.x`, `mount.x` and `acl3.x` are gone altogether: NFSv3 goes through
+  libnfs and its headers (no XDR description is kept in the tree).
 * `COPYING` is the GPLv3 text; the kernel's GPLv2 text with its system call
   note was removed.
 * Every source file that states its licence has an `SPDX-License-Identifier`.
@@ -62,13 +64,8 @@ Kept as they are:
    can be combined with the GPLv3 of the whole. (Checked against nfs-utils
    2.7.1 and util-linux 2.39. `nfs_paths.h` and `nls.h` are identical to
    nfs-utils 2.7.1; the others are older versions of the upstream files.)
-2. `nfs3/nfs3.x` (the XDR description of NFSv3) is the `nfs3_prot.x` of the
-   SFS sources ("$Id: nfs3_prot.x,v 1.17 2002/10/11 kaminsky"), a
-   transcription of RFC 1813. Neither copy has a licence notice (the sibling
-   `sfs_prot.x` of SFS says it is public domain, this one says nothing).
-   `REUSE.toml` records it under the project's licence. Open question: a new
-   transcription from RFC 1813, as was done for `mount.x` and `acl3.x`, would
-   make the origin clean.
+
+(The former open item, `nfs3/nfs3.x`, is gone with the libtirpc client.)
 
 ## Machine-readable licensing
 

@@ -28,6 +28,9 @@
 #include <sys/types.h>
 #include <time.h>
 
+#include <netinet/in.h>
+#include <string.h>
+#include <stdlib.h>
 #include "nfs3.h"
 #include "log.h"
 
@@ -202,8 +205,8 @@ struct hsfs_super
 	unsigned long curr_id;
 
 	/* XXX Should put them into nfs_super */
-  CLIENT *clntp;
-  CLIENT *acl_clntp;
+  struct h3_conn *conn;
+  struct h3_conn *acl_conn;
   int    flags;
   /* for read/write */
   unsigned int    rsize;

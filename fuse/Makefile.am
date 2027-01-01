@@ -1,4 +1,4 @@
-AM_CPPFLAGS = $(FUSE_CFLAGS) -I$(top_srcdir)/include -I$(top_srcdir) $(TIRPC_HEADERS)
+AM_CPPFLAGS = $(FUSE_CFLAGS) -I$(top_srcdir)/include $(LIBNFS_CFLAGS) -I$(top_srcdir)
 
 AM_CFLAGS = -Wall -Wextra
 

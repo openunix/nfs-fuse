@@ -30,7 +30,7 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
-          libtirpc-dev libfuse3-dev libkrb5-dev \
+          libfuse3-dev libkrb5-dev \
           cmake nfs-kernel-server nfs-common valgrind
     - name: libnfs from the distribution
       if: matrix.libnfs == 'distro'

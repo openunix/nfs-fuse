@@ -6,96 +6,77 @@
 #include <errno.h>
 #include "hsi_nfs3.h"
 
-int hsi_nfs3_getxattr(struct hsfs_inode *inode, u_int mask, 
+/*
+ * NFS_ACL (the Solaris side protocol, program 100227) is only there when the
+ * libnfs we are built with has a client for it (HAVE_RPC_NFSACL3, libnfs
+ * master); otherwise ACLs are not supported.
+ */
+#ifdef HAVE_RPC_NFSACL3
+
+int hsi_nfs3_getxattr(struct hsfs_inode *inode, u_int mask,
 			struct posix_acl **pval , int type)
 {
-	CLIENT *acl_clntp = NULL;
 	struct GETACL3args args;
-	struct GETACL3res  res;
-	struct secattr *acl = NULL;
-	size_t real_size = 0;
-
-	unsigned int i;
-	int err = 0;
+	struct GETACL3res res;
+	struct h3_rep rep;
+	struct nfsacl_ace *ace;
+	unsigned int i, n;
+	int err;
 
 	DEBUG_IN("%s","");
+	if (!inode->sb->acl_conn)
+		return ENOTSUP;
+
 	memset(&args, 0, sizeof(args));
 	memset(&res, 0, sizeof(res));
-
-	hsi_nfs3_getfh3(inode, &args.fh);
+	hsi_nfs3_getfh3(inode, &args.dir);
 	args.mask = mask;
 
-	acl_clntp = inode->sb->acl_clntp;
-	if (!acl_clntp)
-		return ENOTSUP;
-	
-	err = hsi_nfs3_clnt_call(inode->sb, acl_clntp, ACLPROC3_GETACL,
-		(xdrproc_t)xdr_GETACL3args,(caddr_t)&args,
-		(xdrproc_t)xdr_GETACL3res, (caddr_t)&res);
-	if(err)
-	{
-		ERR("Call acl rpc failed  ");
+	err = hsi_nfs3_acl_call(inode->sb, NFSACL3_GETACL, &args, &res, &rep);
+	if (err) {
+		ERR("Call acl rpc failed");
 		goto out;
-        }
-	
-        if (NFS3_OK != res.status)
-	{
+	}
+	if (NFS3_OK != res.status) {
 		ERR("Obtain extern attribute failure : (%d) !", res.status);
 		err = hsi_nfs3_stat_to_errno(res.status);
-		clnt_freeres(acl_clntp, (xdrproc_t)xdr_GETACL3res, (char *)&res);
+		hsi_nfs3_rep_free(&rep);
 		goto out;
-        }
-	acl = &res.GETACL3res_u.resok.acl;
-
-	if(type == ACL_TYPE_ACCESS)
-	{
-		real_size = acl->aclent.aclent_len;
-	}
-	else if(type == ACL_TYPE_DEFAULT)
-	{
-		real_size = acl->dfaclent.dfaclent_len;
 	}
 
-	*pval = posix_acl_alloc(real_size);
-	if(*pval == NULL)
-	{
-		err = ENOMEM ;
+	if (type == ACL_TYPE_DEFAULT) {
+		ace = res.GETACL3res_u.resok.default_ace.default_ace_val;
+		n = res.GETACL3res_u.resok.default_ace.default_ace_len;
+	} else {
+		ace = res.GETACL3res_u.resok.ace.ace_val;
+		n = res.GETACL3res_u.resok.ace.ace_len;
+	}
+
+	*pval = posix_acl_alloc(n);
+	if (*pval == NULL) {
+		err = ENOMEM;
 		ERR("Memory allocation failure !");
-		clnt_freeres(inode->sb->clntp, (xdrproc_t)xdr_GETACL3res,
-		                                (char *)&res);
+		hsi_nfs3_rep_free(&rep);
 		goto out;
 	}
-	if(type == ACL_TYPE_ACCESS)
-	{
-		DEBUG("%s","type == ACL_TYPE_ACCESS");
-		for(i=0; i<(*pval)->a_count; i++)
-		{
-			(*pval)->a_entries[i].e_tag = acl->aclent.aclent_val[i].
-							type;
-			(*pval)->a_entries[i].e_perm = acl->aclent.aclent_val[i].
-							perm;
-			(*pval)->a_entries[i].e_id = acl->aclent.aclent_val[i].
-							id;
-		}
+	for (i = 0; i < (*pval)->a_count; i++) {
+		(*pval)->a_entries[i].e_tag = ace[i].type & ~0x1000;
+		(*pval)->a_entries[i].e_perm = ace[i].perm;
+		(*pval)->a_entries[i].e_id = ace[i].id;
 	}
-	else if(type == ACL_TYPE_DEFAULT)
-	{
-		DEBUG("%s","type == ACL_TYPE_DEFAULT");
-		for(i=0; i<(*pval)->a_count; i++)
-		{
-			(*pval)->a_entries[i].e_tag = acl->dfaclent.
-					dfaclent_val[i].type & (~NA_ACL_DEFAULT);
-			(*pval)->a_entries[i].e_perm = acl->dfaclent.
-							dfaclent_val[i].perm;
-			(*pval)->a_entries[i].e_id = acl->dfaclent.
-							dfaclent_val[i].id;
-		}
-	}
-	
-	clnt_freeres(acl_clntp, (xdrproc_t)xdr_GETACL3res, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
 out:
 	DEBUG_OUT("%s","");
-        return(err);
+	return err;
 }
 
+#else /* !HAVE_RPC_NFSACL3 */
 
+int hsi_nfs3_getxattr(struct hsfs_inode *inode, u_int mask,
+			struct posix_acl **pval , int type)
+{
+	(void)inode; (void)mask; (void)pval; (void)type;
+	return ENOTSUP;
+}
+
+#endif

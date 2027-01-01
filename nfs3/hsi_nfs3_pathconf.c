@@ -1,24 +1,24 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
+#include <string.h>
 #include "hsi_nfs3.h"
 #include "log.h"
+#include "hsi_nfs3_rpc.h"
 
 int hsi_nfs3_pathconf(struct hsfs_inode *inode)
 {
 	struct hsfs_super *sb = inode->sb;
-	CLIENT *clnt = sb->clntp;
-	pathconf3res res;
+	struct h3_rep rep;
+	PATHCONF3args args;
+	PATHCONF3res res;
 	int ret = 0;
-	struct nfs_fh3 fh;
 
 	DEBUG_IN("ino: %lu.", inode->ino);
 
-	memset(&res, 0, sizeof(res));
+	memset(&args, 0, sizeof(args));
 
-	hsi_nfs3_getfh3(inode, &fh);
-	ret = hsi_nfs3_clnt_call(sb, clnt, NFSPROC3_PATHCONF,
-			(xdrproc_t)xdr_nfs_fh3, (char *)&fh,
-			(xdrproc_t)xdr_pathconf3res, (char *)&res);
+	hsi_nfs3_getfh3(inode, &args.object);
+	ret = hsi_nfs3_call(sb, NFSPROC3_PATHCONF, &args, &res, &rep);
 
 	if (ret)
 		goto out;
@@ -29,7 +29,7 @@ int hsi_nfs3_pathconf(struct hsfs_inode *inode)
 		goto fres;
 	}
 
-	sb->namlen = res.pathconf3res_u.resok.name_max;
+	sb->namlen = res.PATHCONF3res_u.resok.name_max;
 
 	/* We don't need to update inode here */
 
@@ -39,7 +39,7 @@ int hsi_nfs3_pathconf(struct hsfs_inode *inode)
 /* /\* 			sizeof(fattr3)); *\/ */
 /* 	} */
 fres:
-	clnt_freeres(clnt, (xdrproc_t)xdr_pathconf3res, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
 out:
 	DEBUG_OUT("(%d, %d)", ret, sb->namlen);
 

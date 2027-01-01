@@ -33,15 +33,3 @@ precedence = "override"
 SPDX-FileCopyrightText = "The nfs-utils, util-linux and glibc authors"
 SPDX-License-Identifier = "GPL-2.0-or-later"
 
-# The XDR description of NFS version 3 (nfs3.x), from the nfs3_prot.x of the SFS
-# sources ("$Id: nfs3_prot.x,v 1.17 2002/10/11 kaminsky"), which in turn
-# transcribes the protocol of RFC 1813.  Neither the SFS copy nor this one has a
-# licence notice.  It only holds names, numbers and layouts of the protocol,
-# and is distributed here with nfs-fuse under the project's licence.  See
-# docs/licensing.md: replacing it by a new transcription of RFC 1813 (as was
-# done for mount.x and acl3.x) would remove the question.
-[[annotations]]
-path = "nfs3/nfs3.x"
-precedence = "override"
-SPDX-FileCopyrightText = "2012-2026 Feng Shuo and the HSFS / nfs-fuse contributors"
-SPDX-License-Identifier = "GPL-3.0-or-later"

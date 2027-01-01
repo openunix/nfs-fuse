@@ -29,44 +29,43 @@ int hsi_nfs3_wcc2fattr(struct wcc_data *wcc, struct nfs_fattr *fattr)
 int hsi_nfs3_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr, struct hsfs_iattr *attr)
 {
 	int err = 0;
-	CLIENT *clntp = NULL;
-	struct setattr3args args;
-	struct wccstat3 res;
+	struct SETATTR3args args;
+	struct SETATTR3res res;
+	struct h3_rep rep;
 	
 	DEBUG_IN("%s", "\n");
 
-	clntp= inode->sb->clntp;
 	memset(&args, 0, sizeof(args));
 	
 	hsi_nfs3_getfh3(inode, &args.object);
 
 	if (S_ISSETMODE(attr->valid)) {
-		args.new_attributes.mode.set = TRUE;
-		args.new_attributes.mode.set_uint32_u.val = attr->mode;
+		args.new_attributes.mode.set_it = TRUE;
+		args.new_attributes.mode.set_mode3_u.mode = attr->mode;
 	}
 	else
-		args.new_attributes.mode.set = FALSE;	
+		args.new_attributes.mode.set_it = FALSE;	
  
 	if (S_ISSETUID(attr->valid)) {
-		args.new_attributes.uid.set = TRUE;
-		args.new_attributes.uid.set_uint32_u.val = attr->uid;
+		args.new_attributes.uid.set_it = TRUE;
+		args.new_attributes.uid.set_uid3_u.uid = attr->uid;
 	}
 	else
-		args.new_attributes.uid.set = FALSE;
+		args.new_attributes.uid.set_it = FALSE;
 	
 	if (S_ISSETGID(attr->valid)) {
-		args.new_attributes.gid.set = TRUE;
-		args.new_attributes.gid.set_uint32_u.val = attr->gid;
+		args.new_attributes.gid.set_it = TRUE;
+		args.new_attributes.gid.set_gid3_u.gid = attr->gid;
 	}
 	else
-		args.new_attributes.gid.set = FALSE;
+		args.new_attributes.gid.set_it = FALSE;
 
 	if (S_ISSETSIZE(attr->valid)) {
-		args.new_attributes.size.set = TRUE;
-		args.new_attributes.size.set_uint64_u.val = attr->size;
+		args.new_attributes.size.set_it = TRUE;
+		args.new_attributes.size.set_size3_u.size = attr->size;
 	}
 	else
-		args.new_attributes.size.set = FALSE;
+		args.new_attributes.size.set_it = FALSE;
 
 	/*
 	 * hsx_fuse_stat2iattr() sets HSFS_ATTR_xTIME for any time change and
@@ -74,29 +73,27 @@ int hsi_nfs3_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr, struct h
 	 */
 	if (attr->valid & HSFS_ATTR_ATIME) {
 		if (S_ISSETATIME(attr->valid)) {
-			args.new_attributes.atime.set = SET_TO_CLIENT_TIME;
-			args.new_attributes.atime.set_time_u.time.seconds = attr->atime.tv_sec;
-			args.new_attributes.atime.set_time_u.time.nseconds = attr->atime.tv_nsec;
+			args.new_attributes.atime.set_it = SET_TO_CLIENT_TIME;
+			args.new_attributes.atime.set_atime_u.atime.seconds = attr->atime.tv_sec;
+			args.new_attributes.atime.set_atime_u.atime.nseconds = attr->atime.tv_nsec;
 		} else
-			args.new_attributes.atime.set = SET_TO_SERVER_TIME;
+			args.new_attributes.atime.set_it = SET_TO_SERVER_TIME;
 	} else
-		args.new_attributes.atime.set = DONT_CHANGE;
+		args.new_attributes.atime.set_it = DONT_CHANGE;
 
 	if (attr->valid & HSFS_ATTR_MTIME) {
 		if (S_ISSETMTIME(attr->valid)) {
-			args.new_attributes.mtime.set = SET_TO_CLIENT_TIME;
-			args.new_attributes.mtime.set_time_u.time.seconds = attr->mtime.tv_sec;
-			args.new_attributes.mtime.set_time_u.time.nseconds = attr->mtime.tv_nsec;
+			args.new_attributes.mtime.set_it = SET_TO_CLIENT_TIME;
+			args.new_attributes.mtime.set_mtime_u.mtime.seconds = attr->mtime.tv_sec;
+			args.new_attributes.mtime.set_mtime_u.mtime.nseconds = attr->mtime.tv_nsec;
 		} else
-			args.new_attributes.mtime.set = SET_TO_SERVER_TIME;
+			args.new_attributes.mtime.set_it = SET_TO_SERVER_TIME;
 	} else
-		args.new_attributes.mtime.set = DONT_CHANGE;
+		args.new_attributes.mtime.set_it = DONT_CHANGE;
 
 	args.guard.check = FALSE;
 	memset(&res, 0, sizeof(res));
-	err = hsi_nfs3_clnt_call(inode->sb, clntp, NFSPROC3_SETATTR,
-			(xdrproc_t)xdr_setattr3args, (caddr_t)&args,
-			(xdrproc_t)xdr_wccstat3, (caddr_t)&res);
+	err = hsi_nfs3_call(inode->sb, NFSPROC3_SETATTR, &args, &res, &rep);
 	if (err) 
 		goto out_no_free;
 
@@ -107,14 +104,14 @@ int hsi_nfs3_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr, struct h
 	}
 
 	nfs_init_fattr(fattr);
-	if (!hsi_nfs3_wcc2fattr(&res.wccstat3_u.wcc, fattr)){
+	if (!hsi_nfs3_wcc2fattr(&res.SETATTR3res_u.resok.obj_wcc, fattr)){
 		err = EAGAIN;
 		ERR("Try again to set file attributes.\n");
 		goto out;
 	}
 
  out:
-	clnt_freeres(clntp, (xdrproc_t)xdr_wccstat3, (char *)&res);
+	hsi_nfs3_rep_free(&rep);
  out_no_free:
 	DEBUG_OUT("with errno : %d.\n", err);
 	return err;

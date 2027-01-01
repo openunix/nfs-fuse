@@ -80,11 +80,6 @@ stamp-h1
 */Makefile
 
 # Generated from the .x files (rpcgen) and copied headers
-/nfs3/*.xdr
-/nfs3/*xdr.c
-/include/acl3.h
-/include/mount.h
-/include/nfs3.h
 
 # Build products
 /fuse/nfs-fuse
