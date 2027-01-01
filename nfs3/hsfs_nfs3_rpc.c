@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * NFSv3 over libnfs: transport, see include/hsi_nfs3_rpc.h.
+ * NFSv3 over libnfs: transport, see include/hsfs_nfs3_rpc.h.
  */
 #include <errno.h>
 #include <poll.h>
@@ -12,7 +12,7 @@
 
 #include "config.h"
 #include "hsfs.h"
-#include "hsi_nfs3_rpc.h"
+#include "hsfs_nfs3_rpc.h"
 #include "log.h"
 
 #define H3_POLL_MS		100

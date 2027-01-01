@@ -10,8 +10,8 @@
  * memory owned by the caller (struct h3_rep), which keeps the operation files
  * free of any knowledge of libnfs' memory rules.
  */
-#ifndef _HSI_NFS3_RPC_H_
-#define _HSI_NFS3_RPC_H_
+#ifndef _HSFS_NFS3_RPC_H_
+#define _HSFS_NFS3_RPC_H_
 
 #include <stddef.h>
 #include <stdint.h>

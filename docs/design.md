@@ -53,7 +53,7 @@ test that the server's file system cannot do (section 14).
 | `fuse/` | `hsfs_main.c` (command line, FUSE session, signal handling) and one `hsx_fuse_<op>.c` per FUSE operation. Protocol independent. |
 | `lib/` | `hsfs_nfs.c` (mount and unmount, picks the protocol), `hsfs_inode.c` (the inode cache). |
 | `nfs_common/` | `hsi_nfs_inode.c`: inode code shared by both protocols (file handle to inode, attribute refresh). |
-| `nfs3/` | NFSv3 client: one `hsi_nfs3_<op>.c` per operation, the mount protocol, NFS_ACL (`hsi_acl3.c`, `hsi_nfs3_getxattr.c`), fstab parsing, and `hsi_nfs3_rpc.c` (transport on libnfs). See [nfs3-libnfs-design.md](nfs3-libnfs-design.md). |
+| `nfs3/` | NFSv3 client: all operations, the mount protocol and the dispatch table in `hsfs_nfs3.c`, NFS_ACL (`hsi_acl3.c`), fstab parsing, and `hsfs_nfs3_rpc.c` (transport on libnfs). See [nfs3-libnfs-design.md](nfs3-libnfs-design.md). |
 | `nfs4/` | NFSv4.0 client: `hsi_nfs4.c` (operations, attribute encoding) and `hsi_nfs4_rpc.c/.h` (COMPOUNDs, client ID, open state, lease). Uses libnfs only as a transport. |
 | `include/` | Shared headers. `hsfs.h` (core structures), `hsfs_nfs_ops.h` (dispatch table), `hsx_fuse.h` (FUSE helpers). |
 | `utils/mount/` | Device-string parsing taken from nfs-utils (`server:/path`, IPv6, etc.). |
