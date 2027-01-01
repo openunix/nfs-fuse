@@ -1,5 +1,5 @@
 # This is the must have feature that fuse needed.
-AM_CPPFLAGS = $(FUSE_CFLAGS) $(TIRPC_HEADERS) -I$(top_srcdir)/include
+AM_CPPFLAGS = $(FUSE_CFLAGS) -I$(top_srcdir)/include $(LIBNFS_CFLAGS)
 AM_CFLAGS = -Wall -Wextra
 
 noinst_LIBRARIES = libmount.a

@@ -4,7 +4,9 @@ noinst_HEADERS = \
     fstab.h  \
     hsfs.h  \
     hsfs_nfs_ops.h  \
+    hsfs_nfs3_rpc.h  \
     hsi_nfs3.h  \
+    nfs3.h  \
     hsi_nfs4.h  \
     hsx_fuse.h  \
     log.h  \

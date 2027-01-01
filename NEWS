@@ -1,6 +1,11 @@
 nfs-fuse NEWS -- release notes, newest first.
 
 Unreleased
+  NFSv3
+  * NFSv3 goes through libnfs too: libtirpc, rpcgen and the hand-kept .x files
+    are gone.  Only TCP is supported (proto=udp is refused).  NFS_ACL (POSIX
+    ACLs) needs a libnfs with an NFS_ACL client (master); with 5.0.x libnfs
+    ACLs are disabled.
   * Builds against the latest libnfs (master, 8.x) as well as 5.0.2 and later;
     CI builds the master branch from source.
   * The release tarball contains the README.* files that the documents link to.

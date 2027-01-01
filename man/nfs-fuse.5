@@ -114,8 +114,11 @@ mount fail with
 .SH "NFS VERSIONS"
 .SS NFSv3
 Uses the MOUNT protocol and portmap at mount time and the NFS and NFS_ACL
-programs afterwards, over ONC RPC (libtirpc).
-POSIX ACLs are available through the
+programs afterwards, through libnfs.
+Only TCP is supported: \fBproto=udp\fR is refused.
+NFS_ACL needs a libnfs that has a client for it (libnfs master); with libnfs 5.0.x the ACL attributes below give
+.BR ENOTSUP .
+Where it is available, POSIX ACLs are available through the
 .B system.posix_acl_access
 and
 .B system.posix_acl_default

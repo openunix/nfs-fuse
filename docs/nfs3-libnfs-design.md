@@ -1,6 +1,9 @@
 # NFSv3 on libnfs: replacing the libtirpc client
 
-Status: **proposal** (nothing of this is implemented). Author: Claude, for
+Status: **implemented** in one change (steps 2 to 5 of section 10, with the
+transport inside `nfs3/hsfs_nfs3_rpc.c`: one generic `hsi_nfs3_call()` that copies
+the reply out by encoding it again into memory owned by the caller, instead of
+one `h3_*` function per procedure). Author: Claude, for
 review by the maintainers. Related: [design.md](design.md) section 8,
 [nfs4-design.md](nfs4-design.md) sections 9 and 10, issues #17 (global RPC
 lock), #37 (NFSv4.1/4.2), #9 (mount options), #29 (pjdfstest over NFSv3).
@@ -128,10 +131,10 @@ sections 1 and 10):
 
 | | NFSv4 (done) | NFSv3 (this design) |
 |---|---|---|
-| Wire layer | `nfs4/hsi_nfs4_rpc.c/.h`: `h4_*` functions, one per operation, taking plain C arguments (file handle bytes, offsets, buffers) and returning decoded results (`struct h4_attr`, ...). Knows libnfs, nothing of `hsfs_inode`. | `nfs3/hsi_nfs3_rpc.c/.h`: `h3_*` functions, one per procedure, same style (`h3_getattr()`, `h3_lookup()`, `h3_read()` ...). Knows libnfs, nothing of `hsfs_inode`. |
+| Wire layer | `nfs4/hsi_nfs4_rpc.c/.h`: `h4_*` functions, one per operation, taking plain C arguments (file handle bytes, offsets, buffers) and returning decoded results (`struct h4_attr`, ...). Knows libnfs, nothing of `hsfs_inode`. | `nfs3/hsfs_nfs3_rpc.c, include/hsfs_nfs3_rpc.h`: `h3_*` functions, one per procedure, same style (`h3_getattr()`, `h3_lookup()`, `h3_read()` ...). Knows libnfs, nothing of `hsfs_inode`. |
 | Operation layer | `nfs4/hsi_nfs4.c`: the `hsfs_nfs_ops` table entries, inode handling, attribute conversion. | the existing `nfs3/hsi_nfs3_<op>.c` files, unchanged in name, signature and table (`hsi_nfs3_ops`); each calls one `h3_*` function instead of `clnt_call()`. |
 | Mount | `h4_mount()` (connect, root file handle) + `hsi_nfs4_mount()` | `h3_mount()` (portmap, MOUNT, connect) + `hsi_nfs3_mount()` keeps option parsing, retry loop, `fill_super` |
-| Transport helpers | `sync_call`, `wait_for_reply()`, `connect_once()`, `reconnect()`, `queue_compound()` shim, `rpc_lock` | the same helpers, with the same behaviour, in `hsi_nfs3_rpc.c`: `queue_call()` shim, `wait_for_reply()`, `connect_once()`, `reconnect()`, `rpc_lock` |
+| Transport helpers | `sync_call`, `wait_for_reply()`, `connect_once()`, `reconnect()`, `queue_compound()` shim, `rpc_lock` | the same helpers, with the same behaviour, in `hsfs_nfs3_rpc.c`: `queue_call()` shim, `wait_for_reply()`, `connect_once()`, `reconnect()`, `rpc_lock` |
 | Libnfs access | public API only, `pkg-config libnfs`, `<nfsc/...>` headers | the same |
 | Sync over async | a call queues one PDU, then `poll()` + `rpc_service()` under `rpc_lock` until the callback ran; the handler decodes inside the callback | identical; `h3_*` pass a `handler` that copies the result out inside the callback |
 
@@ -299,7 +302,7 @@ clear message (`proto=udp is not supported`) and the man page and NEWS say so.
 Each `hsi_nfs3_<op>.c` keeps its name, its signature and its place in the
 dispatch table; "fill XDR args, `clnt_call()`, `clnt_freeres()`" becomes
 "call one `h3_*` function" (example in 5.1). The XDR arguments and the result
-conversion move into `hsi_nfs3_rpc.c`.
+conversion move into `hsfs_nfs3_rpc.c`.
 
 | NFS procedure | libnfs call | Notes |
 |---|---|---|
@@ -380,7 +383,7 @@ decoupling (PR #39).
    list, xid on resend, portmap + `rpc_connect_port_async` with the MOUNT
    program, `rpc_mount3_mnt_async` on 5.0.2. Output: a short note in this
    document and the answer on UDP (5.8).
-2. **Wire layer skeleton and mount.** `nfs3/hsi_nfs3_rpc.c/.h` with the
+2. **Wire layer skeleton and mount.** `nfs3/hsfs_nfs3_rpc.c, include/hsfs_nfs3_rpc.h` with the
    helpers (copied from NFSv4), `h3_mount()`, `h3_null()`; `hsi_nfs3_mount()`
    uses them for MOUNT and the ping, operations still on tirpc for this one
    step (both in the binary).

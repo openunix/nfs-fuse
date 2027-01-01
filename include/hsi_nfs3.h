@@ -5,7 +5,8 @@
 #include "hsfs.h"
 #include <hsfs_nfs.h>
 
-#include "acl3.h"
+#include "nfs3.h"
+#include "hsfs_nfs3_rpc.h"
 #include "acl.h"
 /**
  * @brief Make a directory
@@ -61,14 +62,6 @@ extern int hsi_nfs3_rename(struct hsfs_inode *parent, const char *name,
  **/
 extern int hsi_nfs3_stat_to_errno(int stat);
 
-/**
- * @brief Change rpc status number to system error number
- *
- * @param clntp[in] rpc client handle
- *
- * @return error number
- **/
-extern int hsi_rpc_stat_to_errno(CLIENT *clntp);
 
 
 /**
@@ -297,23 +290,6 @@ extern int hsi_nfs3_fsinfo(struct hsfs_super *sb, struct nfs_fh3 *fh, struct nfs
  */
 extern int hsi_nfs3_pathconf(struct hsfs_inode *inode);
 
-/**
- * @brief Potting clnt_call
- *
- * @param sb[in] 	super block of hsfs
- * @param clnt[in] 	CLIENT info
- * @param procnum[in] 	NFS procedure number(macro defined in nfs3.h)
- * @param inproc[in] 	function which is used to encode the procedure's parameters
- * @param in[in] the 	address of the procedure's argument(s)
- * @param outproc[in] 	function which is used to decode the procedure's results
- * @param out[out]	the address of where to place the result(s)
- *
- * @return errno number as Linux system
- */
-extern int hsi_nfs3_clnt_call(struct hsfs_super *sb, CLIENT *clnt,
-				unsigned long procnum,
-				xdrproc_t inproc, char *in,
-				xdrproc_t outproc, char *out);
 
 /**
  * @brief Get extended attribute
@@ -355,7 +331,8 @@ static inline void hsi_nfs3_time2spec(struct nfstime3 *f, struct timespec *t)
 }
 
 extern int hsi_nfs3_post2fattr(struct post_op_attr *p, struct nfs_fattr *t);
-struct hsfs_inode *hsi_nfs3_handle_create(struct hsfs_super *sb, struct diropres3ok *dir);
+struct hsfs_inode *hsi_nfs3_handle_create(struct hsfs_super *sb,
+		const nfs_fh3 *fh, const fattr3 *attr /* may be NULL */);
 
 /* The same as NFS_FH() but return nfs_fh3 */
 static inline void hsi_nfs3_getfh3(struct hsfs_inode *inode, struct nfs_fh3 *fh)
