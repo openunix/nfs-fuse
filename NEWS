@@ -2,6 +2,8 @@ nfs-fuse NEWS -- release notes, newest first.
 
 Unreleased
   Build
+  * FUSE_USE_VERSION is 310 (was 32): libfuse 3.10 or newer is required, and
+    ./configure checks for it.
   * ./configure --with-internal-libnfs builds the libnfs of the submodule
     contrib/libnfs (8.1.0) and links it in statically; the default is still
     the system's libnfs.  It needs cmake and the checked-out submodule.
