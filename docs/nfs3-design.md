@@ -306,12 +306,19 @@ NFSv3 (mountd v3); they are skipped (exit 77) otherwise.
   not client bugs (server-set atime, tests that need a block device, device
   nodes on a `nodev` FUSE mount, handles that survive a remount, two mounts
   expecting kernel cache coherence).
+* `tests/t0026-nfs3-acl-libnfs.sh`: the ACL round trip. The distribution's
+  libnfs has no NFS_ACL client, so the test builds the libnfs submodule
+  (`contrib/libnfs`, tag `libnfs-8.1.0`) and a private copy of nfs-fuse against
+  it, mounts over NFSv3 and checks `setfacl`/`getfacl` on a file and a default
+  ACL on a directory (inheritance, change, removal) against what the server's
+  file system shows. It takes about 15 s and is skipped unless the submodule
+  is checked out (`git submodule update --init contrib/libnfs`), like the
+  pjdfstest and xfstests runs.
 * `tests/pjdfstest-common.sh` honours `NFS_FUSE_TEST_NFSVERS` for the
   pjdfstest runs.
 
-There is no NFSv3 counterpart of the NFSv4 server-restart test (`t0022`) and
-no automated ACL round trip, so reconnect and NFS_ACL on master are not
-covered by `make check`.
+There is no NFSv3 counterpart of the NFSv4 server-restart test (`t0022`), so
+reconnect is not covered by `make check`.
 
 ## 10. Known limitations
 

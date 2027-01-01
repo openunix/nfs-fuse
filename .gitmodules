@@ -7,3 +7,6 @@
 [submodule "contrib/xfstests"]
 	path = contrib/xfstests
 	url = https://github.com/kdave/xfstests.git
+[submodule "contrib/libnfs"]
+	path = contrib/libnfs
+	url = https://github.com/sahlberg/libnfs.git

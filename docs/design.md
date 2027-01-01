@@ -374,6 +374,7 @@ means skipped; each is limited to 900 s):
 | `t0023` | **xfstests** (below) |
 | `t0024` | silly rename, NFSv3 and NFSv4 |
 | `t0025` | NFSv4 open/close race on a shared stateid |
+| `t0026` | NFSv3 POSIX ACL round trip (`setfacl`/`getfacl`, default ACLs) with libnfs 8.1.0 built from `contrib/libnfs`; skipped unless that submodule is checked out |
 
 The server tests need root, `/dev/fuse`, `fusermount3`, `exportfs` and a running
 NFS server; otherwise they skip. They export a scratch directory of the local
