@@ -48,7 +48,7 @@ Non-goals
 ```
   FUSE handlers (fuse/hsx_fuse_*.c)   -> sb->nops (struct hsfs_nfs_ops)
                                            |
-  nfs3/hsfs_nfs3.c     operations, mount, option parsing, error mapping,
+  nfs3/hsi_nfs3.c     operations, mount, option parsing, error mapping,
                        the dispatch table hsi_nfs3_ops
                                            |  hsi_nfs3_call(), hsi_nfs3_call_read(),
                                            |  hsi_nfs3_acl_call(), hsi_nfs3_mnt()
@@ -60,10 +60,10 @@ Non-goals
 
 | File | Content |
 |---|---|
-| `nfs3/hsfs_nfs3.c` | One function per NFSv3 procedure that the FUSE layer needs (`hsi_nfs3_getattr`, `_lookup`, `_read`, `_write`, `_readdir`, `_readdir_plus`, `_setattr`, `_create`, `_mkdir`, ...), the conversion of `fattr3` to `struct stat` and `struct nfs_fattr`, the errno table, the mount option parser, `nfs3_do_mount()` / `nfs3_do_unmount()`, and the `hsi_nfs3_ops` table. NFSv3 is stateless, so the table has no `open` or `release`. |
+| `nfs3/hsi_nfs3.c` | One function per NFSv3 procedure that the FUSE layer needs (`hsi_nfs3_getattr`, `_lookup`, `_read`, `_write`, `_readdir`, `_readdir_plus`, `_setattr`, `_create`, `_mkdir`, ...), the conversion of `fattr3` to `struct stat` and `struct nfs_fattr`, the errno table, the mount option parser, `nfs3_do_mount()` / `nfs3_do_unmount()`, and the `hsi_nfs3_ops` table. NFSv3 is stateless, so the table has no `open` or `release`. |
 | `nfs3/hsfs_nfs3_rpc.c`, `include/hsfs_nfs3_rpc.h` | The libnfs transport (section 3). Knows nothing of `hsfs_inode`; the operations know nothing of libnfs's memory rules. |
 | `include/nfs3.h` | Includes the libnfs headers (`libnfs-raw-nfs.h`, `libnfs-raw-mount.h`) and defines the `NFSPROC3_*` names for the `NFS3_*` constants. |
-| `nfs3/hsi_acl3.c` | POSIX ACL in memory and its conversion to and from the xattr format (`posix_acl_to_xattr()` and friends). Used by the NFS_ACL code in `hsfs_nfs3.c`. |
+| `nfs3/hsi_acl3.c` | POSIX ACL in memory and its conversion to and from the xattr format (`posix_acl_to_xattr()` and friends). Used by the NFS_ACL code in `hsi_nfs3.c`. |
 | `nfs3/fstab.c`, `nfs3/nfs_mntent.c` | `/etc/fstab` and mtab parsing for the mount helper; no RPC. |
 
 An operation builds the libnfs argument structure (`GETATTR3args`,
@@ -294,7 +294,7 @@ replies refresh the inode (`hsi_nfs3_wcc2fattr()`, `hsi_nfs3_post2fattr()`).
   `AC_CHECK_LIB` for the NFSv4 and NFSv3 entry points) and defines
   `HAVE_RPC_NFS3_TASK` and `HAVE_RPC_NFSACL3` as described above. libtirpc
   and `rpcgen` are not needed.
-* `nfs3/Makefile.am` builds `libhsi_nfs3.a` from `hsfs_nfs3.c`,
+* `nfs3/Makefile.am` builds `libhsi_nfs3.a` from `hsi_nfs3.c`,
   `hsfs_nfs3_rpc.c`, `fstab.c`, `nfs_mntent.c` and `hsi_acl3.c`.
   `include/hsfs_nfs3_rpc.h` and `include/nfs3.h` are shipped in the tarball.
 * CI builds against the distribution's libnfs (5.0.2) and against the latest
