@@ -35,6 +35,8 @@
 #include "acl.h"
 #include "hsfs_nfs_ops.h"
 
+static int nfs3_inode_commit(struct hsfs_inode *inode);
+
 /* ---- from hsi_nfs3_access.c ---- */
 #define FULL_ACCESS (ACCESS3_READ | ACCESS3_LOOKUP | ACCESS3_MODIFY \
 		| ACCESS3_EXTEND | ACCESS3_DELETE |ACCESS3_EXECUTE )
@@ -1768,6 +1770,13 @@ int hsi_nfs3_setattr(struct hsfs_inode *inode, struct nfs_fattr *fattr, struct h
 	
 	DEBUG_IN("%s", "\n");
 
+	/* earlier writes must not come back after a size change */
+	if (attr->valid & HSFS_ATTR_SIZE) {
+		err = nfs3_inode_commit(inode);
+		if (err)
+			return err;
+	}
+
 	memset(&args, 0, sizeof(args));
 	
 	hsi_nfs3_getfh3(inode, &args.object);
@@ -2157,61 +2166,296 @@ out1:
 	return err;
 }
 
-/* ---- from hsi_nfs3_write.c ---- */
-/*hsi_nfs3_write.c*/
+/* ---- WRITE, COMMIT ---- */
 
+/* Commit when this much is waiting for a COMMIT: bounds the memory held. */
+#define H3_WLOG_MAX (4u << 20)
 
-int hsi_nfs3_write(struct hsfs_rw_info* winfo)
+/*
+ * Test hook: NFS_FUSE_TEST_FLIP_VERIFIER=n makes the first n COMMITs look as
+ * if the server had restarted, to exercise the resend (see t0029).
+ */
+static int flip_verifier(uint8_t *verf)
 {
-	struct hsfs_super *sb = winfo->inode->sb;
+	static int left = -1;
+
+	if (left < 0) {
+		const char *e = getenv("NFS_FUSE_TEST_FLIP_VERIFIER");
+
+		left = e ? atoi(e) : 0;
+	}
+	if (left > 0) {
+		left--;
+		verf[0] ^= 0xff;
+		return 1;
+	}
+	return 0;
+}
+
+/* The write log of an inode, made at the first UNSTABLE write. */
+static struct nfs_wlog *wlog_get(struct hsfs_inode *inode)
+{
+	static pthread_mutex_t make = PTHREAD_MUTEX_INITIALIZER;
+	struct nfs_inode *nfsi = NFS_I(inode);
+	struct nfs_wlog *w;
+
+	pthread_mutex_lock(&make);
+	w = nfsi->wlog;
+	if (!w) {
+		w = calloc(1, sizeof(*w));
+		if (w) {
+			pthread_mutex_init(&w->lock, NULL);
+			w->tail = &w->ext;
+			nfsi->wlog = w;
+		}
+	}
+	pthread_mutex_unlock(&make);
+	return w;
+}
+
+static void wlog_clear(struct nfs_wlog *w)
+{
+	while (w->ext) {
+		struct nfs_wext *e = w->ext;
+
+		w->ext = e->next;
+		free(e);
+	}
+	w->tail = &w->ext;
+	w->bytes = 0;
+}
+
+/*
+ * One WRITE of @len bytes at @off.  The attributes of the reply are taken
+ * over (with the wcc data: see nfs_refresh_inode()).  Returns 0 or an errno;
+ * *@n is what the server took, *@committed how it stored it (stable_how) and
+ * @verf its write verifier.
+ */
+static int nfs3_write_rpc(struct hsfs_inode *inode, uint64_t off,
+			  const char *buf, uint32_t len, int stable,
+			  uint32_t *n, int *committed, uint8_t *verf)
+{
+	struct hsfs_super *sb = inode->sb;
 	struct WRITE3args args;
 	struct WRITE3res res;
-	struct WRITE3resok *resok = NULL;
 	struct h3_rep rep;
-	struct nfs_fattr fattr;
-	int err = 0;
+	int err;
 
-	DEBUG_IN("offset 0x%x size 0x%x", (unsigned int)winfo->rw_off,
-		(unsigned int)winfo->rw_size);
 	memset(&args, 0, sizeof(args));
 	memset(&res, 0, sizeof(res));
-
-	hsi_nfs3_getfh3(winfo->inode, &args.file);
-	
-	args.data.data_len = winfo->data.data_len;
-	args.data.data_val = winfo->data.data_val;
-	args.offset = winfo->rw_off;
-	args.count = winfo->rw_size;
-	/*
-	 * Always FILE_SYNC: we keep no log of unstable data to resend if the
-	 * server's write verifier changes (a reboot), and nothing sends COMMIT,
-	 * so an UNSTABLE write could be lost silently.  fsync and close then
-	 * have nothing left to commit.
-	 */
-	args.stable = FILE_SYNC;
+	hsi_nfs3_getfh3(inode, &args.file);
+	args.offset = off;
+	args.count = len;
+	args.data.data_len = len;
+	args.data.data_val = (char *)buf;
+	args.stable = stable;
 
 	err = hsi_nfs3_call(sb, NFSPROC3_WRITE, &args, &res, &rep);
-	if(err)
-		goto out;
-
+	if (err)
+		return err;
 	err = hsi_nfs3_stat_to_errno(res.status);
-	if(!err){
-		resok = &res.WRITE3res_u.resok;
-		winfo->ret_count = resok->count;
-		DEBUG("hsi_nfs3_write 0x%x done", resok->count);
+	if (!err) {
+		struct WRITE3resok *ok = &res.WRITE3res_u.resok;
+		struct nfs_fattr fattr;
+
+		*n = ok->count;
+		*committed = ok->committed;
+		memcpy(verf, ok->verf, 8);
 		/* Our own change: if the attributes from before it are not
 		 * those we have, another client wrote too (and the kernel is
 		 * told that its cache is out of date). */
 		nfs_init_fattr(&fattr);
-		hsi_nfs3_wcc2fattr(&resok->file_wcc, &fattr);
-		nfs_refresh_inode(winfo->inode, &fattr);
-	}else{
+		hsi_nfs3_wcc2fattr(&ok->file_wcc, &fattr);
+		nfs_refresh_inode(inode, &fattr);
+	} else {
 		ERR("hsi_nfs3_write failure: %d", err);
 	}
-
 	hsi_nfs3_rep_free(&rep);
+	return err;
+}
 
+/* Write @len bytes at @off stable, in wsize pieces. */
+static int nfs3_write_stable(struct hsfs_inode *inode, uint64_t off,
+			     const char *p, uint32_t len)
+{
+	while (len) {
+		uint32_t piece = len < inode->sb->wsize ?
+				 len : (uint32_t)inode->sb->wsize, n = 0;
+		uint8_t verf[8];
+		int committed, err;
+
+		err = nfs3_write_rpc(inode, off, p, piece, FILE_SYNC, &n,
+				     &committed, verf);
+		if (err)
+			return err;
+		if (n == 0)
+			return EIO;	/* never loop on a server that takes nothing */
+		off += n;
+		p += n;
+		len -= n;
+	}
+	return 0;
+}
+
+/* Send everything in the log again, stable.  w->lock is held. */
+static int wlog_resend(struct hsfs_inode *inode, struct nfs_wlog *w)
+{
+	struct nfs_wext *e;
+
+	for (e = w->ext; e; e = e->next) {
+		int err = nfs3_write_stable(inode, e->off, e->data, e->len);
+
+		if (err)
+			return err;
+	}
+	wlog_clear(w);
+	return 0;
+}
+
+/* COMMIT what is in the log; if the server's verifier changed, resend it.
+ * w->lock is held. */
+static int wlog_commit(struct hsfs_inode *inode, struct nfs_wlog *w)
+{
+	struct COMMIT3args args;
+	struct COMMIT3res res;
+	struct h3_rep rep;
+	uint8_t verf[8];
+	int err;
+
+	if (!w->ext)
+		return 0;
+	memset(&args, 0, sizeof(args));
+	memset(&res, 0, sizeof(res));
+	hsi_nfs3_getfh3(inode, &args.file);
+	/* offset 0, count 0: the whole file */
+	err = hsi_nfs3_call(inode->sb, NFSPROC3_COMMIT, &args, &res, &rep);
+	if (err)
+		return err;
+	err = hsi_nfs3_stat_to_errno(res.status);
+	if (!err)
+		memcpy(verf, res.COMMIT3res_u.resok.verf, 8);
+	hsi_nfs3_rep_free(&rep);
+	if (err)
+		return err;	/* the log stays: the next flush tries again */
+	flip_verifier(verf);
+	if (!memcmp(verf, w->verf, sizeof(verf))) {
+		wlog_clear(w);
+		return 0;
+	}
+	return wlog_resend(inode, w);
+}
+
+/* Make the unstable writes of @inode stable: fsync, flush (close), before its
+ * size changes (so that a resend cannot bring back data that was cut off). */
+static int nfs3_inode_commit(struct hsfs_inode *inode)
+{
+	struct nfs_wlog *w = NFS_I(inode)->wlog;
+	int err;
+
+	if (!w)
+		return 0;
+	pthread_mutex_lock(&w->lock);
+	err = wlog_commit(inode, w);
+	pthread_mutex_unlock(&w->lock);
+	return err;
+}
+
+static int hsi_nfs3_fsync(struct hsfs_inode *inode, uint64_t fh _U_,
+			  int datasync _U_)
+{
+	return nfs3_inode_commit(inode);
+}
+
+static int hsi_nfs3_flush(struct hsfs_inode *inode, uint64_t fh _U_)
+{
+	return nfs3_inode_commit(inode);
+}
+
+/*
+ * A WRITE goes out UNSTABLE and the data is kept (wlog_*) until fsync, flush
+ * (close), a size change or enough data for a COMMIT.  A write that must be
+ * synchronous (direct I/O) goes out FILE_SYNC, after the earlier unstable
+ * data has been committed: a resend of that data must not come after, and
+ * undo, this write.
+ */
+int hsi_nfs3_write(struct hsfs_rw_info* winfo)
+{
+	struct hsfs_inode *inode = winfo->inode;
+	struct nfs_wlog *w = NULL;
+	uint32_t n = 0, len;
+	uint8_t verf[8];
+	int err, committed = FILE_SYNC;
+
+	DEBUG_IN("offset 0x%x size 0x%x", (unsigned int)winfo->rw_off,
+		(unsigned int)winfo->rw_size);
+	winfo->ret_count = 0;
+	len = winfo->rw_size < inode->sb->wsize ? winfo->rw_size :
+	      (uint32_t)inode->sb->wsize;
+
+	if (winfo->stable != HSFS_FILE_SYNC)
+		w = wlog_get(inode);
+	else
+		w = NFS_I(inode)->wlog;
+	if (w)
+		pthread_mutex_lock(&w->lock);
+
+	if (winfo->stable == HSFS_FILE_SYNC) {
+		if (w && (err = wlog_commit(inode, w)))
+			goto out;
+		err = nfs3_write_rpc(inode, winfo->rw_off, winfo->data.data_val,
+				     len, FILE_SYNC, &n, &committed, verf);
+	} else {
+		err = nfs3_write_rpc(inode, winfo->rw_off, winfo->data.data_val,
+				     len, UNSTABLE, &n, &committed, verf);
+	}
+	if (err)
+		goto out;
+	if (n == 0) {
+		err = EIO;	/* never loop on a server that takes nothing */
+		goto out;
+	}
+
+	if (w && committed != FILE_SYNC) {
+		struct nfs_wext *e;
+
+		/*
+		 * An earlier unstable write was made under another verifier:
+		 * the server restarted since and may have lost it.  Send those
+		 * again, and this write after them (it may overlap).
+		 */
+		if (w->ext && memcmp(w->verf, verf, sizeof(verf))) {
+			err = wlog_resend(inode, w);
+			if (!err)
+				err = nfs3_write_stable(inode, winfo->rw_off,
+							winfo->data.data_val, n);
+			if (err)
+				goto out;
+			goto done;
+		}
+		e = malloc(sizeof(*e) + n);
+		if (!e) {
+			err = ENOMEM;
+			goto out;
+		}
+		e->next = NULL;
+		e->off = winfo->rw_off;
+		e->len = n;
+		memcpy(e->data, winfo->data.data_val, n);
+		*w->tail = e;
+		w->tail = &e->next;
+		w->bytes += n;
+		memcpy(w->verf, verf, sizeof(verf));
+		if (w->bytes >= H3_WLOG_MAX) {
+			err = wlog_commit(inode, w);
+			if (err)
+				goto out;
+		}
+	}
+done:
+	winfo->ret_count = n;
 out:
+	if (w)
+		pthread_mutex_unlock(&w->lock);
 	DEBUG_OUT("err %d", err);
 	return err;
 }
@@ -2229,6 +2473,8 @@ const struct hsfs_nfs_ops hsi_nfs3_ops = {
 	.readdir_plus	= hsi_nfs3_readdir_plus,
 	.read		= hsi_nfs3_read,
 	.write		= hsi_nfs3_write,
+	.fsync		= hsi_nfs3_fsync,
+	.flush		= hsi_nfs3_flush,
 	/* NFSv3 is stateless: no .open/.release */
 	.create		= hsi_nfs3_create,
 	.mkdir		= hsi_nfs3_mkdir,

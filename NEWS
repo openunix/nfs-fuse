@@ -1,6 +1,11 @@
 nfs-fuse NEWS -- release notes, newest first.
 
 Unreleased
+  NFSv3
+  * Writes are UNSTABLE and COMMITted at fsync, close, size changes and when
+    4 MB are waiting, as for NFSv4; if the server's write verifier changes the
+    data is sent again.  Direct I/O writes are FILE_SYNC.  fsync and flush no
+    longer do nothing.  (t0029)
   Caching
   * A file that another client changed is no longer served from the kernel's
     cache of this one: the attributes of every reply are compared with those

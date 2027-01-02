@@ -10,7 +10,8 @@ TESTS = t0010-cmdline-dry-run.sh t0011-fake-debug-mount.sh \
 	t0024-silly-rename.sh \
 	t0025-nfs4-open-race.sh \
 	t0026-nfs3-acl-libnfs.sh \
-	t0027-cache-coherency.sh
+	t0027-cache-coherency.sh \
+	t0029-nfs3-unstable.sh
 
 # A test that hangs (a stuck mount, a dead server) must fail, with its log,
 # instead of blocking "make check" forever.
