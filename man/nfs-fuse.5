@@ -41,6 +41,42 @@ program must be installed or linked under that name (see
 The NFS version: 3 or 4. 4 means NFSv4.0. There is no automatic negotiation;
 if the option is missing, NFSv3 is used.
 .TP
+.BI rsize= n ", " wsize= n
+The largest read and write request, in bytes. The server's own limit applies
+too: the smaller one is used (NFSv3: default 64 KiB).
+.TP
+.BI actimeo= n
+How many seconds the kernel may keep attributes and names before it asks
+again. Sets all four of the following.
+.TP
+.BI acregmin= n ", " acregmax= n ", " acdirmin= n ", " acdirmax= n
+The cache times separately. Defaults 3, 60, 30 and 60 seconds. Names are cached
+for
+.B acregmin
+and attributes for
+.BR acdirmin .
+.TP
+.BI timeo= n ", " retrans= n
+The time to wait for a reply, in tenths of a second (NFSv3; default 600), and the
+number of retries (NFSv3: not used yet).
+.TP
+.BR soft ", " hard ", " intr ", " cto ", " ac ", " lock ", " acl ", " rdirplus ", ..."
+Accepted, as
+.BR mount.nfs (8)
+does, and without an effect (or, with an
+.B no
+in front, too). Only TCP is supported:
+.BR proto=tcp
+and
+.B tcp
+are accepted,
+.B proto=udp
+and
+.B udp
+are refused.
+.B port=n
+is used by NFSv3 only.
+.TP
 .BI debug= hex
 Debug output; see
 .BR mount.nfs-fuse (8).
@@ -108,7 +144,7 @@ How many idle worker threads to keep (default 10).
 .B clone_fd
 Use a separate FUSE device descriptor for each thread.
 .PP
-Options that neither nfs-fuse nor libfuse's mount interface knows make the
+Options that nfs-fuse, libfuse and its mount interface do not know make the
 mount fail with
 .IR "unknown option(s)" .
 .SH "NFS VERSIONS"
@@ -166,7 +202,10 @@ cached by the kernel for a short time: with NFSv4 a looked-up name is cached for
 refreshes its idea of the object from the attributes the server returns with
 the reply. There is no
 close-to-open revalidation and no delegation: a change made by another client
-becomes visible when those timeouts expire.
+becomes visible when those timeouts expire. The data the kernel has cached of a
+file is dropped when the attributes of a reply show that another client changed
+it (NFSv3: size, modification time or change time; NFSv4: the change
+attribute).
 .SS "Files removed while open"
 A file that is removed, or overwritten by
 .BR rename (2),
@@ -222,21 +261,6 @@ Only one mount per process is supported.
 File handles (
 .BR open_by_handle_at (2))
 work only while the file system stays mounted.
-.SH BUGS
-The option handling has not caught up with the code that was written for it:
-.IP \(bu 3
-The NFS tuning options of
-.BR nfs (5)
-.RB ( rsize ,
-.BR wsize ,
-.BR timeo ,
-.BR retrans ,
-.BR acregmin ,
-.BR actimeo ,
-.BR soft ,
-.BR tcp ,
-and so on) are rejected as unknown options. The transfer sizes are negotiated
-with the server and the cache times are fixed.
 .SH COPYRIGHT
 Copyright \(co 2012\-2026 Feng Shuo and the HSFS / nfs\-fuse contributors.
 License GPLv3+: GNU GPL version 3 or later

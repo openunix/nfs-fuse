@@ -1,6 +1,12 @@
 nfs-fuse NEWS -- release notes, newest first.
 
 Unreleased
+  Mount options
+  * The NFS options of nfs(5) (rsize, wsize, actimeo, acregmin, ..., soft,
+    hard, tcp, proto=tcp) are no longer rejected by libfuse: NFSv3 applies
+    them as before, NFSv4 reads the transfer sizes and the attribute cache
+    times (#9).  NFSv3 with a plain libfuse option such as "ro" or "noatime"
+    failed; it works now.  proto=udp is refused with a message for both.
   NFSv3
   * Writes are UNSTABLE and COMMITted at fsync, close, size changes and when
     4 MB are waiting, as for NFSv4; if the server's write verifier changes the
@@ -17,6 +23,8 @@ Unreleased
     contrib/libnfs (8.1.0) and links it in statically; the default is still
     the system's libnfs.  It needs cmake and the checked-out submodule.
   Tests
+  * t0029: NFSv3 UNSTABLE writes and COMMIT.
+  * t0028: mount options, NFSv3 and NFSv4.
   * t0027: cache coherence between two mounts, NFSv3 and NFSv4.
   * t0026: NFSv3 POSIX ACL round trip with libnfs 8.1.0 (skipped unless the
     submodule is checked out).

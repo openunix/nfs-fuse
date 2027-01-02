@@ -1167,7 +1167,7 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	hsi_validate_mount_data(super, &mnt_server, &nfs_server, &retry);
 
 	if (nfs_pmap->pm_prot == IPPROTO_UDP || mnt_pmap->pm_prot == IPPROTO_UDP) {
-		ERR("%s: proto=udp is not supported, use tcp.", progname);
+		nfs_error("%s: proto=udp is not supported, use tcp.", progname);
 		goto fail;
 	}
 
