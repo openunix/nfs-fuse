@@ -23,6 +23,7 @@ Unreleased
     contrib/libnfs (8.1.0) and links it in statically; the default is still
     the system's libnfs.  It needs cmake and the checked-out submodule.
   Tests
+  * t0030: NFSv3 and a server restart: uncommitted data is sent again.
   * t0029: NFSv3 UNSTABLE writes and COMMIT.
   * t0028: mount options, NFSv3 and NFSv4.
   * t0027: cache coherence between two mounts, NFSv3 and NFSv4.
