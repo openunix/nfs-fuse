@@ -36,6 +36,62 @@
 #include "hsi_nfs3.h"
 #include "hsi_nfs4.h"
 
+/*
+ * The NFS options of an NFSv4 mount (what nfs3/hsfs_nfs3.c reads for NFSv3):
+ * the transfer sizes and the attribute cache times.  Those that mean nothing
+ * to this client (soft, hard, intr, cto, ...) are accepted, as mount.nfs does;
+ * what would change behaviour that is not there (proto=udp, ...) is refused.
+ * Returns 0, or -1 after a message.
+ */
+static int hsfs_nfs4_options(const char *udata, struct hsfs_super *sb,
+			     unsigned int *rsize, unsigned int *wsize)
+{
+	char *opts, *opt, *save = NULL;
+	int ret = 0;
+
+	if (!udata || !*udata)
+		return 0;
+	opts = xstrdup(udata);
+	for (opt = strtok_r(opts, ",", &save); opt;
+	     opt = strtok_r(NULL, ",", &save)) {
+		char *eq = strchr(opt, '=');
+		long val = 0;
+
+		if (eq) {
+			*eq++ = '\0';
+			val = strtol(eq, NULL, 10);
+		}
+		if (!strcmp(opt, "rsize"))
+			*rsize = val;
+		else if (!strcmp(opt, "wsize"))
+			*wsize = val;
+		else if (!strcmp(opt, "acregmin"))
+			sb->acregmin = val;
+		else if (!strcmp(opt, "acregmax"))
+			sb->acregmax = val;
+		else if (!strcmp(opt, "acdirmin"))
+			sb->acdirmin = val;
+		else if (!strcmp(opt, "acdirmax"))
+			sb->acdirmax = val;
+		else if (!strcmp(opt, "actimeo"))
+			sb->acregmin = sb->acregmax = sb->acdirmin =
+				sb->acdirmax = val;
+		else if (!strcmp(opt, "proto") && eq && strcmp(eq, "tcp")) {
+			nfs_error(_("%s: proto=%s is not supported, use tcp."),
+				  progname, eq);
+			ret = -1;
+		} else if (!strcmp(opt, "udp")) {
+			nfs_error(_("%s: udp is not supported, use tcp."),
+				  progname);
+			ret = -1;
+		}
+		/* timeo, retrans, port, soft, hard, intr, tcp, cto, lock, ...:
+		 * nothing to do, or nothing this client can change. */
+	}
+	free(opts);
+	return ret;
+}
+
 /* TODO: Should some part of codes be in hsfs_main.c? This should equal
  to nfs4_get_sb()/nfs_get_sb() in Linux 2.6 */
 int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
@@ -44,12 +100,16 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	struct nfs_context *nfs;
 	struct nfs_fattr fattr;
 	struct nfs_fh nfh;
+	unsigned int rsize = 0, wsize = 0;	/* 0: what the server offers */
 	int err = EX_SYSERR;
 
 	/* Temporary short cut for NFSv3 */
 	sb->version = hsfs_opts->nfsvers;
 	if (hsfs_opts->nfsvers != 4)
 		return nfs3_do_mount(hsfs_opts, sb);
+
+	if (hsfs_nfs4_options(hsfs_opts->udata, sb, &rsize, &wsize))
+		return EX_USAGE;
 
 	nfs = nfs_init_context();
 	if (nfs == NULL) {
@@ -89,8 +149,12 @@ int hsfs_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 	if ((hsfs_opts->debug & HSFS_DEBUG_OPMOUNT))
 		hsfs_log_nfsfh(&nfh);
 
-	err = hsi_nfs4_fill_super(sb, nfs, &nfh, nfs_get_readmax(nfs),
-				  nfs_get_writemax(nfs));
+	/* rsize and wsize can only make the transfers smaller */
+	if (!rsize || rsize > nfs_get_readmax(nfs))
+		rsize = nfs_get_readmax(nfs);
+	if (!wsize || wsize > nfs_get_writemax(nfs))
+		wsize = nfs_get_writemax(nfs);
+	err = hsi_nfs4_fill_super(sb, nfs, &nfh, rsize, wsize);
 	if (err) {
 		nfs_error(_("%s: Failed to initialize: %d"), progname, err);
 		err = EX_SYSERR;

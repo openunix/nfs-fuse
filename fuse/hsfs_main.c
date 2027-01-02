@@ -444,6 +444,43 @@ static int hsfs_is_mount8_option(const char *opt)
 	return 0;
 }
 
+/*
+ * The options of nfs(5) that the NFS mount code reads (lib/hsfs_nfs.c for
+ * NFSv4, nfs3/hsfs_nfs3.c for NFSv3).  They go there and not to libfuse,
+ * which would reject them; what is not in this list (ro, noatime, ...) is
+ * libfuse's, which knows those or rejects them.
+ */
+static int hsfs_is_nfs_option(const char *opt)
+{
+	static const char *const valued[] = {
+		"rsize", "wsize", "timeo", "retrans", "acregmin", "acregmax",
+		"acdirmin", "acdirmax", "actimeo", "port", "mountport",
+		"mountprog", "mountvers", "mounthost", "nfsprog", "namlen",
+		"addr", "proto", "sec", "context",
+		NULL
+	};
+	/* with an optional "no" in front of them */
+	static const char *const flags[] = {
+		"soft", "hard", "intr", "posix", "cto", "ac", "tcp", "udp",
+		"lock", "broken_suid", "acl", "rdirplus", "sharecache",
+		NULL
+	};
+	size_t n;
+	int i;
+
+	for (i = 0; valued[i]; i++) {
+		n = strlen(valued[i]);
+		if (!strncmp(opt, valued[i], n) && opt[n] == '=')
+			return 1;
+	}
+	if (!strncmp(opt, "no", 2) && opt[2])
+		opt += 2;
+	for (i = 0; flags[i]; i++)
+		if (!strcmp(opt, flags[i]))
+			return 1;
+	return 0;
+}
+
 static int hsfs_cmdline_proc(void *data, const char *arg, int key,
 			_U_ struct fuse_args *outargs)
  {
@@ -479,15 +516,18 @@ static int hsfs_cmdline_proc(void *data, const char *arg, int key,
 		default:
 			if (hsfs_is_mount8_option(arg))
 				break;
+			if (hsfs_is_nfs_option(arg)) {
+				/* for the NFS mount code, not for libfuse */
+				ret = fuse_opt_add_opt(&(hsfs_opts->udata), arg);
+				break;	/* 0: taken, or -1 */
+			}
 			/* libfuse's own options (allow_other, ...) are not for
 			 * the NFS option parser, which would reject them. */
 			if (arg[0] == '-' || hsi_is_fuse_lib_option(arg)) {
 				ret = 1;
 				break;
 			}
-			ret = fuse_opt_add_opt(&(hsfs_opts->udata), arg);
-			if (ret == 0)
-				ret = 1; /* currently we send everything to fuse as we don't know what they want. */
+			ret = 1;	/* libfuse's, or unknown to it */
 			break;
 		}
 	return ret;
