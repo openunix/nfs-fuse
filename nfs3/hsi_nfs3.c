@@ -3,7 +3,7 @@
  * This file is part of nfs-fuse, the FUSE implementation of NFS Client.
  *
  * The NFSv3 operations, the mount code and the protocol dispatch table.
- * The libnfs transport is in hsfs_nfs3_rpc.c.
+ * The libnfs transport is in hsi_nfs3_rpc.c.
  */
 #ifdef HAVE_CONFIG_H
 # include "config.h"

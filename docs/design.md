@@ -62,7 +62,7 @@ seconds). The curated xfstests list passes on both protocols (section 14).
 | `fuse/` | `hsfs_main.c` (command line, FUSE session, signal handling) and one `hsx_fuse_<op>.c` per FUSE operation. Protocol independent. |
 | `lib/` | `hsfs_nfs.c` (mount and unmount, picks the protocol), `hsfs_inode.c` (the inode cache). |
 | `nfs_common/` | `hsi_nfs_inode.c`: inode code shared by both protocols (file handle to inode, attribute refresh). |
-| `nfs3/` | NFSv3 client: `hsi_nfs3.c` (all operations, the mount protocol, the dispatch table), `hsfs_nfs3_rpc.c` (transport on libnfs), `hsi_acl3.c` (POSIX ACL conversion), `fstab.c`/`nfs_mntent.c` (mount table parsing). See [nfs3-design.md](nfs3-design.md). |
+| `nfs3/` | NFSv3 client: `hsi_nfs3.c` (all operations, the mount protocol, the dispatch table), `hsi_nfs3_rpc.c` (transport on libnfs), `hsi_acl3.c` (POSIX ACL conversion), `fstab.c`/`nfs_mntent.c` (mount table parsing). See [nfs3-design.md](nfs3-design.md). |
 | `nfs4/` | NFSv4.0 client: `hsi_nfs4.c` (operations, attribute encoding) and `hsi_nfs4_rpc.c/.h` (COMPOUNDs, client ID, open state, lease, recovery). Uses libnfs only as a transport. See [nfs4-design.md](nfs4-design.md). |
 | `include/` | Shared headers. `hsfs.h` (core structures), `hsfs_nfs_ops.h` (dispatch table), `hsx_fuse.h` (FUSE helpers). |
 | `utils/mount/` | Device-string parsing taken from nfs-utils (`server:/path`, IPv6, etc.). |
@@ -100,7 +100,7 @@ the protocol side ("i" for implementation).
                        +----------------------+----------------------+
                        |                                             |
                 nfs3/  hsi_nfs3.c                           nfs4/  hsi_nfs4.c
-                nfs3/  hsfs_nfs3_rpc.c                       nfs4/  hsi_nfs4_rpc.c
+                nfs3/  hsi_nfs3_rpc.c                       nfs4/  hsi_nfs4_rpc.c
                 MOUNT, NFS, NFS_ACL programs                 COMPOUNDs, state, lease
                        |                                             |
                        +----------------------+----------------------+
@@ -254,7 +254,7 @@ code calls back into.
 
 `nfs3/`, described in [nfs3-design.md](nfs3-design.md). In short:
 
-* **Transport.** `hsfs_nfs3_rpc.c` wraps libnfs: one `struct h3_conn` per server
+* **Transport.** `hsi_nfs3_rpc.c` wraps libnfs: one `struct h3_conn` per server
   connection (NFS, and NFS_ACL when available) with one request in flight, and
   one generic `hsi_nfs3_call()` that queues a procedure, waits for the reply,
   copies it out of libnfs's buffers, retries `NFS3ERR_JUKEBOX` and
