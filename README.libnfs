@@ -15,7 +15,7 @@ What is used (the public API only; headers <nfsc/libnfs.h>, <nfsc/libnfs-raw.h>,
                         rpc_which_events(), rpc_get_fd(),
                         rpc_nfs4_compound_async2(), and the XDR types of
                         the NFSv4 COMPOUND (nfs_argop4, COMPOUND4res, ...)
-  nfs3/hsfs_nfs3_rpc.c  rpc_init_context(), rpc_connect_port_async(), rpc_connect_program_async(), rpc_service(),
+  nfs3/hsi_nfs3_rpc.c  rpc_init_context(), rpc_connect_port_async(), rpc_connect_program_async(), rpc_service(),
                         rpc_which_events(), rpc_get_fd(), rpc_set_uid/gid(),
                         rpc_nfs3_<proc>_async() (5.0.x) or _task() (newer),
                         rpc_mount3_mnt/umnt_async() or _task(), the NFS_ACL
@@ -27,7 +27,7 @@ What is used (the public API only; headers <nfsc/libnfs.h>, <nfsc/libnfs-raw.h>,
 
 The NFSv4 mount (connect, PUTROOTFH, LOOKUP of the export path, GETFH, GETATTR)
 is h4_mount() in nfs4/hsi_nfs4_rpc.c.  The NFSv3 mount is hsi_nfs3_mnt() in
-nfs3/hsfs_nfs3_rpc.c.
+nfs3/hsi_nfs3_rpc.c.
 
 Which libnfs
 ------------
