@@ -79,7 +79,8 @@ subprocess.check_call(["sh", "-c", "printf BBBBBBBB | dd of='%s/f' conv=notrunc 
 if how == "c":
     os.utime(b + "/f", ns=(ref.st_atime_ns, ref.st_mtime_ns))
     time.sleep(5)                               # the attributes time out
-    os.stat(a + "/f")
+    os.stat(a + "/f")                           # the change is noticed here...
+    time.sleep(1)                               # ...and the notification is sent
 else:
     os.pwrite(fd, b"x", 100)
     time.sleep(1)                               # the notification is sent
