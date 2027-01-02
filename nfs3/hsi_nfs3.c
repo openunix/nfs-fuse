@@ -17,7 +17,7 @@
 #include "../fuse/fuse_misc.h"
 #include <string.h>
 #include <stdio.h>
-#include "hsfs_nfs3_rpc.h"
+#include "hsi_nfs3_rpc.h"
 #include <stdlib.h>
 #include <unistd.h>
 #include <hsfs/err.h>

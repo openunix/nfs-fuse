@@ -6,7 +6,7 @@
 #include <hsfs_nfs.h>
 
 #include "nfs3.h"
-#include "hsfs_nfs3_rpc.h"
+#include "hsi_nfs3_rpc.h"
 #include "acl.h"
 /**
  * @brief Make a directory

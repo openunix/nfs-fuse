@@ -53,7 +53,7 @@ Non-goals
                                            |  hsi_nfs3_call(), hsi_nfs3_call_read(),
                                            |  hsi_nfs3_acl_call(), hsi_nfs3_mnt()
   nfs3/hsi_nfs3_rpc.c transport on libnfs: connections, event loop,
-  include/hsfs_nfs3_rpc.h  reconnect, retry, reply copy-out
+  include/hsi_nfs3_rpc.h  reconnect, retry, reply copy-out
                                            |
   libnfs (public API, pkg-config libnfs)
 ```
@@ -61,7 +61,7 @@ Non-goals
 | File | Content |
 |---|---|
 | `nfs3/hsi_nfs3.c` | One function per NFSv3 procedure that the FUSE layer needs (`hsi_nfs3_getattr`, `_lookup`, `_read`, `_write`, `_readdir`, `_readdir_plus`, `_setattr`, `_create`, `_mkdir`, ...), the conversion of `fattr3` to `struct stat` and `struct nfs_fattr`, the errno table, the mount option parser, `nfs3_do_mount()` / `nfs3_do_unmount()`, and the `hsi_nfs3_ops` table. NFSv3 is stateless, so the table has no `open` or `release`. |
-| `nfs3/hsi_nfs3_rpc.c`, `include/hsfs_nfs3_rpc.h` | The libnfs transport (section 3). Knows nothing of `hsfs_inode`; the operations know nothing of libnfs's memory rules. |
+| `nfs3/hsi_nfs3_rpc.c`, `include/hsi_nfs3_rpc.h` | The libnfs transport (section 3). Knows nothing of `hsfs_inode`; the operations know nothing of libnfs's memory rules. |
 | `include/nfs3.h` | Includes the libnfs headers (`libnfs-raw-nfs.h`, `libnfs-raw-mount.h`) and defines the `NFSPROC3_*` names for the `NFS3_*` constants. |
 | `nfs3/hsi_acl3.c` | POSIX ACL in memory and its conversion to and from the xattr format (`posix_acl_to_xattr()` and friends). Used by the NFS_ACL code in `hsi_nfs3.c`. |
 | `nfs3/fstab.c`, `nfs3/nfs_mntent.c` | `/etc/fstab` and mtab parsing for the mount helper; no RPC. |
@@ -298,7 +298,7 @@ replies refresh the inode (`hsi_nfs3_wcc2fattr()`, `hsi_nfs3_post2fattr()`).
   and `rpcgen` are not needed.
 * `nfs3/Makefile.am` builds `libhsi_nfs3.a` from `hsi_nfs3.c`,
   `hsi_nfs3_rpc.c`, `fstab.c`, `nfs_mntent.c` and `hsi_acl3.c`.
-  `include/hsfs_nfs3_rpc.h` and `include/nfs3.h` are shipped in the tarball.
+  `include/hsi_nfs3_rpc.h` and `include/nfs3.h` are shipped in the tarball.
 * CI builds against the distribution's libnfs (5.0.2) and against the latest
   libnfs master, so both calling conventions and both ACL modes are compiled.
 
