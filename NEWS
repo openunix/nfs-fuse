@@ -8,8 +8,6 @@ Unreleased
     NFSv4: the change attribute) and the kernel is told to drop the data.
     Symbolic links are cached by the kernel too (FUSE_CAP_CACHE_SYMLINKS).
   Build
-  * FUSE_USE_VERSION is 310 (was 32): libfuse 3.10 or newer is required, and
-    ./configure checks for it.
   * ./configure --with-internal-libnfs builds the libnfs of the submodule
     contrib/libnfs (8.1.0) and links it in statically; the default is still
     the system's libnfs.  It needs cmake and the checked-out submodule.

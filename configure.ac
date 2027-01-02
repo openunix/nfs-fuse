@@ -25,11 +25,6 @@ LT_INIT
 
 # Checks for libraries.
 AC_CHECK_LIB([fuse3], [fuse_session_mount], [], [AC_MSG_ERROR([You need libfuse3 to run.])])
-# FUSE_USE_VERSION is 310 (include/hsx_fuse.h), so libfuse 3.10 or newer is needed.
-AC_MSG_CHECKING([for libfuse >= 3.10])
-AS_IF([pkg-config --atleast-version=3.10 fuse3 2>/dev/null],
-  [AC_MSG_RESULT([yes])],
-  [AC_MSG_RESULT([no]); AC_MSG_ERROR([libfuse 3.10 or newer is required])])
 
 # libnfs: the system's (default), or the submodule contrib/libnfs built and
 # linked statically together with nfs-fuse (--with-internal-libnfs).

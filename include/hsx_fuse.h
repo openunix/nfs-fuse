@@ -4,7 +4,7 @@
 #define __HSX_FUSE_H__ 
 
 #ifndef FUSE_USE_VERSION
-#define FUSE_USE_VERSION 310
+#define FUSE_USE_VERSION 32
 #endif
 
 #include <fuse_lowlevel.h>
