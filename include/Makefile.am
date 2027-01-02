@@ -11,7 +11,6 @@ noinst_HEADERS = \
     log.h  \
     mount_constants.h  \
     nfs_mntent.h  \
-    nfs_paths.h  \
     nls.h  \
     xcommon.h \
     hsfs/compiler.h \
