@@ -350,6 +350,10 @@ NFSv3 (mountd v3); they are skipped (exit 77) otherwise.
   file system shows. It takes about 15 s and is skipped unless the submodule
   is checked out (`git submodule update --init contrib/libnfs`), like the
   pjdfstest and xfstests runs.
+* `tests/t0032-pjdfstest-c-nfs3.sh`, `tests/t0033-pjdfstest-rust-nfs3.sh`: the
+  two pjdfstest suites over NFSv3 (`t0016`/`t0017` with
+  `NFS_FUSE_TEST_NFSVERS=3`). Tolerated: `utimensat/09` and
+  `utimensat::y2038` (times after 2106 do not fit 32 bit seconds).
 * `tests/pjdfstest-common.sh` honours `NFS_FUSE_TEST_NFSVERS` for the
   pjdfstest runs.
 

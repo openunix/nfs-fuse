@@ -72,6 +72,22 @@ out:
 /* ---- from hsi_nfs3_create.c ---- */
 #define FULL_MODE (S_IRWXU | S_IRWXG | S_IRWXO)
 
+/*
+ * New objects belong to the user who asked for them, not to the single
+ * credential all our requests are sent with (the server lets root set the
+ * owner).  In a directory with the setgid bit the group is the directory's:
+ * leave it to the server then.
+ */
+static void h3_caller_owner(struct sattr3 *sa, const struct hsfs_inode *parent)
+{
+	sa->uid.set_it = 1;
+	sa->uid.set_uid3_u.uid = hsfs_caller.uid;
+	if (!(parent->i_mode & S_ISGID)) {
+		sa->gid.set_it = 1;
+		sa->gid.set_gid3_u.gid = hsfs_caller.gid;
+	}
+}
+
 int hsi_nfs3_create(struct hsfs_inode *hi, struct hsfs_inode **new,
 		const char *name, mode_t mode)
 {
@@ -99,10 +115,7 @@ int hsi_nfs3_create(struct hsfs_inode *hi, struct hsfs_inode **new,
 		memset(&sattr, 0, sizeof(struct sattr3));
 		sattr.mode.set_it = 1;
 		sattr.mode.set_mode3_u.mode = fmode;
-		sattr.uid.set_it = 1;
-		sattr.uid.set_uid3_u.uid = hi->i_uid;
-		sattr.gid.set_it = 1;
-		sattr.gid.set_gid3_u.gid = hi->i_gid;
+		h3_caller_owner(&sattr, hi);
 		sattr.size.set_it = 0;
 		sattr.atime.set_it = SET_TO_SERVER_TIME;
 		sattr.mtime.set_it = SET_TO_SERVER_TIME;
@@ -134,6 +147,17 @@ int hsi_nfs3_create(struct hsfs_inode *hi, struct hsfs_inode **new,
 		struct hsfs_iattr sattr = (*new)->iattr;
 		sattr.mode = fmode;
 		S_SETMODE(&sattr);
+		/* the server keeps the verifier in the time stamps of the new
+		 * file (RFC 1813, 3.3.8): set them to now */
+		S_SETATIME(&sattr);
+		S_SETMTIME(&sattr);
+		/* EXCLUSIVE sends no attributes: the owner is set here */
+		sattr.uid = hsfs_caller.uid;
+		S_SETUID(&sattr);
+		if (!(hi->i_mode & S_ISGID)) {
+			sattr.gid = hsfs_caller.gid;
+			S_SETGID(&sattr);
+		}
 		status = hsi_nfs_setattr(*new, &sattr);
 	}
 
@@ -627,7 +651,8 @@ int hsi_nfs3_mkdir (struct hsfs_inode *parent, struct hsfs_inode **new,
 	argp.where.name = (char *)name;
 	argp.attributes.mode.set_it = 1;
 	argp.attributes.mode.set_mode3_u.mode = mode&0xfff;
-		
+	h3_caller_owner(&argp.attributes, parent);
+
 	err = hsi_nfs3_call(sb, NFSPROC3_MKDIR, &argp, &clnt_res, &rep);
 	if (err) {	/*RPC error*/
 		*new = NULL;
@@ -699,6 +724,7 @@ sattrs:
 			args.what.mknoddata3_u.chr_device.spec.specdata2=minor(rdev);
 			args.what.mknoddata3_u.chr_device.dev_attributes.mode.
 						set_mode3_u.mode=mode & 0xfff;
+			h3_caller_owner(&args.what.mknoddata3_u.chr_device.dev_attributes, parent);
 
 			break;
 		case S_IFSOCK:
@@ -711,6 +737,7 @@ pipe_sattrs:
 			args.what.mknoddata3_u.pipe_attributes.mode.set_it=1;
 			args.what.mknoddata3_u.pipe_attributes.mode.
 					set_mode3_u.mode=mode & 0xfff;
+			h3_caller_owner(&args.what.mknoddata3_u.pipe_attributes, parent);
 
 			break;
 		default :
@@ -2070,6 +2097,9 @@ int hsi_nfs3_symlink(struct hsfs_inode *parent, struct hsfs_inode **new,
 	args.where.name = (char *)name;
 
 	args.symlink.symlink_data = (char *)link;
+	args.symlink.symlink_attributes.mode.set_it = 1;
+	args.symlink.symlink_attributes.mode.set_mode3_u.mode = 0777;
+	h3_caller_owner(&args.symlink.symlink_attributes, parent);
 
 	err = hsi_nfs3_call(sb, NFSPROC3_SYMLINK, &args, &res, &rep);
 	if(err)
