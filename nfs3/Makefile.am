@@ -5,4 +5,4 @@ AM_CFLAGS = -Wall -Wextra
 noinst_LIBRARIES = libhsi_nfs3.a
 
 libhsi_nfs3_a_SOURCES = hsi_nfs3.c hsi_nfs3_rpc.c \
-			fstab.c nfs_mntent.c hsi_acl3.c
+			nfs_mntent.c hsi_acl3.c

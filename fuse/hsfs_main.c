@@ -23,7 +23,6 @@
 #include "nls.h"
 #include "utils/mount/parse_dev.h"
 #include "mount_constants.h"
-#include "fstab.h"
 #include "nfs_mntent.h"
 
 int __INIT_DEBUG = 0;
@@ -191,111 +190,6 @@ static const struct opt_map opt_map[] = {
 #endif
   { NULL,	0, 0, 0, NULL	}
 };
-
-/* Try to build a canonical options string.  */
-static char * hsi_fix_opts_string (int flags, const char *extra_opts) {
-	const struct opt_map *om;
-	char *new_opts;
-
-	new_opts = xstrdup((flags & MS_RDONLY) ? "ro" : "rw");
-	if (flags & MS_USER) {
-		struct passwd *pw = getpwuid(getuid());
-		if(pw)
-			new_opts = xstrconcat3(new_opts, ",user=", pw->pw_name);
-	}
-	
-	for (om = opt_map; om->nfs_opt != NULL; om++) {
-		if (om->skip)
-			continue;
-		if (om->inv || !om->mask || (flags & om->mask) != om->mask)
-			continue;
-		new_opts = xstrconcat3(new_opts, ",", om->nfs_opt);
-		flags &= ~om->mask;
-	}
-	if (extra_opts && *extra_opts) {
-		new_opts = xstrconcat3(new_opts, ",", extra_opts);
-	}
-
-	return new_opts;
-}
-
-static inline void dup_mntent(struct mntent *ment, nfs_mntent_t *nment)
-{
-	/* Not sure why nfs_mntent_t should exist */
-	nment->mnt_fsname = strdup(ment->mnt_fsname);
-	nment->mnt_dir = strdup(ment->mnt_dir);
-	nment->mnt_type = strdup(ment->mnt_type);
-	nment->mnt_opts = strdup(ment->mnt_opts);
-	nment->mnt_freq = ment->mnt_freq;
-	nment->mnt_passno = ment->mnt_passno;
-}
-static inline void free_mntent(nfs_mntent_t *ment, int remount)
-{
-	free(ment->mnt_fsname);
-	free(ment->mnt_dir);
-	free(ment->mnt_type);
-	/* 
-	 * Note: free(ment->mnt_opts) happens in discard_mntentchn()
-	 * via update_mtab() on remouts
-	 */
-	 if (!remount)
-	 	free(ment->mnt_opts);
-}
-
-static int hsi_add_mtab(const char *spec, const char *mount_point,
-				char *fstype, int flags, char *opts)
-{
-	struct mntent ment;
-	FILE *mtab;
-	int res = 1;
-
-	if (nomtab)
-		return 0;
-
-	ment.mnt_fsname = (char *)spec;
-	ment.mnt_dir = (char *)mount_point;
-	ment.mnt_type = fstype;
-	ment.mnt_opts = hsi_fix_opts_string(flags, opts);
-	ment.mnt_freq = 0;
-	ment.mnt_passno= 0;
-
-	if(flags & MS_REMOUNT) {
-		nfs_mntent_t nment;
-		
-		dup_mntent(&ment, &nment);
-		update_mtab(nment.mnt_dir, &nment);
-		free_mntent(&nment, 1);
-		return 0;
-	}
-
-	lock_mtab();
-
-	if ((mtab = setmntent(MOUNTED, "a+")) == NULL) {
-		ERR("Can't open " MOUNTED);
-		goto end;
-	}
-
-	if (addmntent(mtab, &ment) == 1) {
-		ERR("Can't write mount entry");
-		goto end;
-	}
-
-	endmntent(mtab);
-	res = 0;
-end:
-	unlock_mtab();
-	return res;
-}
-
-static int hsi_del_mtab(const char *node)
-{
-	if (nomtab)
-		return 0;
-
-	update_mtab (node, NULL);
-
-	return 0;
-}
 
 /*
  * libfuse3 no longer exports fuse_lowlevel_is_lib_option(), so keep our own

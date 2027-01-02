@@ -31,7 +31,6 @@
 #include "utils/mount/parse_dev.h"
 #include "conn.h"
 #include "xcommon.h"
-#include "fstab.h"
 #include "acl.h"
 #include "hsfs_nfs_ops.h"
 

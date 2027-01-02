@@ -1,7 +1,6 @@
 noinst_HEADERS = \
     acl.h  \
     conn.h  \
-    fstab.h  \
     hsfs.h  \
     hsfs_nfs_ops.h  \
     hsi_nfs3_rpc.h  \
