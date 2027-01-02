@@ -131,7 +131,10 @@ Three ideas shape the design:
    style: `nfs-fuse [-o options] server:/path mountpoint`. FUSE options
    (`allow_other`, `default_permissions`, `max_idle_threads`, ...) are passed on
    to libfuse; NFS options (`nfsvers`/`vers`, `rsize`, `wsize`, `acregmin`,
-   `timeo`, `retrans`, ...) fill `struct hsfs_cmdline_opts`. A fake/debug mount
+   `timeo`, `retrans`, ...) are kept in `hsfs_cmdline_opts.udata` for the NFS
+   mount code (`hsfs_is_nfs_option()` decides; NFSv3 reads them in
+   `hsi_nfs3_parse_options()`, NFSv4 in `hsfs_nfs4_options()`), the rest of the
+   line is for libfuse. A fake/debug mount
    (`hsfs_ops.c`) exists for tests that must not touch a server.
 2. **Mount.** `hsfs_do_mount()` (`lib/hsfs_nfs.c`) picks the protocol from
    `nfsvers`:
