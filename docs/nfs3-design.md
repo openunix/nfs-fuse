@@ -327,6 +327,12 @@ NFSv3 (mountd v3); they are skipped (exit 77) otherwise.
   and sparse writes, a truncate after writes, two descriptors on one file,
   close after unlink, and (with `NFS_FUSE_TEST_FLIP_VERIFIER`) the data being
   sent again.
+* `tests/t0030-nfs3-restart.sh`: the counterpart of `t0022`. The NFS server is
+  really restarted (so the write verifier changes): data written but not yet
+  committed is sent again when the file is closed, open files and the mount keep
+  working, and writes before and after one or two restarts all reach the
+  server. A helper process holds the files open, because every `close()` of a
+  shell redirection is a flush and would commit the data early.
 * `tests/t0027-cache-coherency.sh`: two mounts of one export stand for two
   clients; a file held open on the first is changed through the second, and
   the first must not serve its cached data (NFSv3 wcc data of an own write,
