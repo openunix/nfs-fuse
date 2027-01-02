@@ -12,6 +12,8 @@
 #include <hsfs.h>
 #include <hsfs_nfs_ops.h>
 
+extern int hsx_inval_start(struct hsfs_super *sb, struct fuse_session *se);
+extern void hsx_inval_stop(struct hsfs_super *sb);
 extern void hsx_fuse_init(void *data, struct fuse_conn_info *conn);
 
 /**

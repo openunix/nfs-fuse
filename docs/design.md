@@ -121,7 +121,8 @@ Three ideas shape the design:
   same way: a transport file that knows libnfs and not the inode layer, and an
   operations file that knows the inode layer and not libnfs.
 * **The server is the source of truth.** There is no data cache in the client
-  (the kernel page cache aside); attributes are cached for the time the mount
+  (the kernel page cache aside, which is invalidated when another client changes
+  a file, see 10); attributes are cached for the time the mount
   options allow and are refreshed from the attributes that every reply carries.
 
 ## 4. Life of a mount
@@ -308,7 +309,31 @@ credential on the wire and no Kerberos. Consequences, and how they are handled:
 entries are reported to the kernel with timeouts taken from `acregmin`
 (entries) and `acdirmin` (attributes); the program refreshes an inode's
 attributes from every reply that carries them. There is no close-to-open
-revalidation, no delegation, and no change-attribute check beyond that.
+revalidation and no delegation.
+
+**Changes by other clients.** `nfs_refresh_inode()` (`nfs_common/hsi_nfs_inode.c`)
+compares the attributes of a reply with those it has before it takes them over.
+A regular file or symbolic link whose data changed without us is reported to the
+kernel with `fuse_lowlevel_notify_inval_inode()`, which drops the cached pages
+(and the cached link target; `FUSE_CAP_CACHE_SYMLINKS` is on). What counts as a
+change, and how our own changes are told apart:
+
+| | compared | our own change is recognised by |
+| --- | --- | --- |
+| NFSv3 | size, mtime, ctime | the attributes from before the change in the `wcc_data` of the reply (`WRITE`, `SETATTR`): if they are those we have, nobody came in between |
+| NFSv4 | `change` attribute | not at all for file changes: the attributes that a `WRITE`, `SETATTR` or namespace reply brings are taken over unchecked (`NFS_ATTR_FATTR_OWNOP`); `change_info4` is not used |
+
+Everything else that carries attributes (`GETATTR`, `LOOKUP`, `OPEN`,
+`READDIRPLUS`) is checked. The notification is sent by a thread of its own
+(`fuse/hsx_fuse_inval.c`), never from a request: the kernel call waits for the
+pages of the inode, which a request on it may hold. Directories are not
+checked (the kernel keeps names and attributes of them, dropped by timeout),
+and a change made by another client while our own write is on its way is
+taken over with it on NFSv4. Overlapping writes of this client may look like
+another client's and cost the cached data of the file, never correctness.
+The kernel itself also drops data when it sees a new size or mtime
+(`FUSE_CAP_AUTO_INVAL_DATA`); this check adds the changes that leave those as
+they were.
 
 ## 11. Concurrency
 

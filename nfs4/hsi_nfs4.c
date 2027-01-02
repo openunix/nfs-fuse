@@ -1285,8 +1285,11 @@ static void refresh_from(struct hsfs_inode *inode, struct h4_attr *raw)
 	struct nfs4_attrs a;
 
 	memset(&a, 0, sizeof(a));
-	if (!decode_attrs(raw, &a))
+	if (!decode_attrs(raw, &a)) {
+		/* The reply to a change of our own: nothing to compare with. */
+		a.fattr.valid |= NFS_ATTR_FATTR_OWNOP;
 		nfs4_refresh(inode, &a.fattr);
+	}
 	h4_attr_free(raw);
 }
 
