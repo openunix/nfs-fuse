@@ -105,6 +105,18 @@ ok $? "touch -a -d sets only the access time"
 before=$(date +%s); $T touch "$MNT/hello.txt"
 [ "$(stat -c %Y "$EXPORT/hello.txt")" -ge $((before - 1)) ];          ok $? "plain touch sets the time to now"
 
+# --- truncate on open, mknod of a regular file, time stamps ---------------
+echo 0123456789 > "$EXPORT/trunc.txt"
+: > "$MNT/trunc.txt"
+[ "$(stat -c %s "$EXPORT/trunc.txt")" = 0 ];                          ok $? "open with O_TRUNC empties the file on the server"
+echo old > "$EXPORT/trunc2.txt"
+python3 -c "import os; os.close(os.open('$MNT/trunc2.txt', os.O_WRONLY | os.O_TRUNC))" 2>/dev/null
+[ "$(stat -c %s "$EXPORT/trunc2.txt")" = 0 ];                         ok $? "O_TRUNC without writing truncates too"
+python3 -c "import os, stat; os.mknod('$MNT/reg', stat.S_IFREG | 0o640)" 2>/dev/null
+[ -f "$EXPORT/reg" ] && [ "$(stat -c %a "$EXPORT/reg")" = 640 ];     ok $? "mknod of a regular file creates it"
+echo data > "$MNT/times"; sync
+[ "$(stat -c '%y %z' "$MNT/times")" = "$(stat -c '%y %z' "$EXPORT/times")" ]; ok $? "mtime and ctime with nanoseconds are the server's"
+
 # --- concurrency and shutdown -------------------------------------------
 for _ in 1 2 3 4; do
 	( [ "$($T sha256sum < "$MNT/big.bin")" = "$(sha256sum < "$EXPORT/big.bin")" ] || touch "$WORK/bad" ) &

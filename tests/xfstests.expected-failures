@@ -16,3 +16,6 @@ generic/434
 generic/477
 # two mounts of one export, expects the cache coherence of the kernel NFS client
 generic/732
+# NFSv3 time stamps are unsigned 32 bit seconds (RFC 1813): dates before 1970
+# wrap around (NFSv4 has 64 bit seconds and passes)
+generic/258

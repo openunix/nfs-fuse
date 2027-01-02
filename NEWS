@@ -16,6 +16,11 @@ Unreleased
   * retrans: a request without a reply within timeo is sent again, retrans
     times (it was ignored); a server that stays busy (NFS3ERR_JUKEBOX) now gives
     EAGAIN instead of EIO.  (#50, t0031)
+  * Fixed: opening an existing file with O_TRUNC (": > file", ">" in a shell)
+    did not truncate it on the server; mknod of a regular file gave EIO; the
+    nanoseconds of mtime and ctime were wrong (mtime took atime's, ctime had
+    none).  The NFSv3 xfstests list now passes except generic/258, which is a
+    protocol limit (no time stamps before 1970).  (#50, t0021)
   Caching
   * A file that another client changed is no longer served from the kernel's
     cache of this one: the attributes of every reply are compared with those
