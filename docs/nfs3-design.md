@@ -144,9 +144,12 @@ on one connection (a service thread owning the event loop) is not built.
 
 * **Timeout.** The wait is bounded by `timeo` (tenths of a second, default
   600, so 60 s) plus one second. A timeout returns `ETIMEDOUT` to the caller;
-  the request is marked abandoned and the callback frees it later. A timed
-  out request is not resent; `retrans` is parsed but not used by the
-  transport.
+  the request is marked abandoned and the callback frees it later. Before
+  that error is returned the request is sent again, on a new connection, at
+  most `retrans` times (default 3), as for a dead connection; so a request
+  that gets no reply gives `ETIMEDOUT` after `(retrans + 1) * timeo`. The
+  test hook `NFS_FUSE_TEST_TIMEOUTS` (a file with a count) makes requests
+  look as if they had timed out (`t0031`).
 * **Dead connection.** A failure to queue, an error from `rpc_service()`
   (5.0.x), or a callback with a status other than success or timeout (master
   reports a dead connection that way) makes the wrapper call
@@ -157,8 +160,7 @@ on one connection (a service thread owning the event loop) is not built.
 * **JUKEBOX.** A reply with status `NFS3ERR_JUKEBOX` (the server is busy or
   migrating the file) frees the reply, sleeps one second and sends the request
   again, up to five attempts in all. If the fifth attempt still gets
-  `JUKEBOX`, the status reaches the caller, and since the errno table has no
-  entry for it the result is `EIO`.
+  `JUKEBOX`, the status reaches the caller and the result is `EAGAIN`.
 * Connections are made with `rpc_connect_port_async()` (fixed port) or
   `rpc_connect_program_async()` (port 0, asks portmap). Both tell libnfs the
   program and version, which master needs to interpret error replies to a
@@ -218,8 +220,9 @@ the directory size (`dtsize`) is capped at `rsize`.
 
 `nfs3_do_mount()`:
 
-1. Parses the options (section 7) and resolves the host name for
-   `super->addr` with `gethostbyname()`, which is IPv4 only (section 10).
+1. Parses the options (section 7) and checks that the host name resolves, with
+   `getaddrinfo()`, IPv4 or IPv6 (`super->addr` gets the IPv4 address if there
+   is one; libnfs connects by name).
 2. Refuses `proto=udp` on either program with `proto=udp is not supported,
    use tcp.`
 3. Calls `hsi_nfs3_mnt()` in the `retry=` loop (`bg` and `fg` as for other
@@ -265,8 +268,7 @@ Mount options are parsed by `hsi_nfs3_parse_options()` (the classic
 `nfs(5)` set: `rsize`, `wsize`, `timeo`, `retrans`, `port`, `mountport`,
 `proto`, `retry`, `bg`, `fg`, `actimeo` and the `ac*` family, ...); the
 generic ones are described in the man page and design.md. Of these the
-transport uses `port`, `mountport` and `timeo`; `retrans` is accepted and
-ignored there.
+transport uses `port`, `mountport`, `timeo` and `retrans`.
 
 **Credentials.** Every request carries AUTH_SYS with the uid and gid of the
 daemon (`rpc_set_uid(getuid())`, `rpc_set_gid(getgid())`); the supplementary
@@ -279,9 +281,9 @@ errnos (`EIO`, `ETIMEDOUT`, `ENOMEM`). NFS status codes are mapped by
 `hsi_nfs3_stat_to_errno()` with a table of the RFC 1813 codes that have a
 direct errno (`PERM`, `NOENT`, `IO`, `ACCES`, `EXIST`, `XDEV`, `NOTDIR`,
 `ISDIR`, `INVAL`, `FBIG`, `NOSPC`, `ROFS`, `MLINK`, `NAMETOOLONG`,
-`NOTEMPTY`, `DQUOT`, `STALE`, `REMOTE`, ...). Everything else, including
-`BADHANDLE`, `NOTSUPP`, `BAD_COOKIE`, `SERVERFAULT`, `BADTYPE` and an
-exhausted `JUKEBOX`, becomes `EIO`.
+`NOTEMPTY`, `DQUOT`, `STALE`, `REMOTE`, and `JUKEBOX` as `EAGAIN` once the
+retries are used up). Everything else, including `BADHANDLE`, `NOTSUPP`,
+`BAD_COOKIE`, `SERVERFAULT` and `BADTYPE`, becomes `EIO`.
 
 **Attributes.** `SETATTR` sets mode, uid, gid and size when requested and
 times with `SET_TO_CLIENT_TIME` when the caller gave a time, otherwise
@@ -327,6 +329,9 @@ NFSv3 (mountd v3); they are skipped (exit 77) otherwise.
   and sparse writes, a truncate after writes, two descriptors on one file,
   close after unlink, and (with `NFS_FUSE_TEST_FLIP_VERIFIER`) the data being
   sent again.
+* `tests/t0031-nfs3-gaps.sh`: mounting by an IPv6 address (skipped without an
+  IPv6 loopback), and `retrans` with the test hook: a request without a reply
+  is sent again `retrans` times and then fails.
 * `tests/t0030-nfs3-restart.sh`: the counterpart of `t0022`. The NFS server is
   really restarted (so the write verifier changes): data written but not yet
   committed is sent again when the file is closed, open files and the mount keep
@@ -353,22 +358,17 @@ reconnect is not covered by `make check`.
 
 ## 10. Known limitations
 
-* **Writes are synchronous.** Every write waits for a stable reply; there is
-  no write-back log, `UNSTABLE` or `COMMIT`. This is correct but slower than
-  unstable writes followed by one commit.
 * **One request in flight per connection**, so concurrent users of a mount
   are serialised at the RPC layer (issue #17).
-* **IPv4 names only.** The mount resolves the server with `gethostbyname()`
-  into a `sockaddr_in` before libnfs is used, so IPv6 literals and
-  IPv6-only names are not accepted. libnfs itself has no such limit.
 * **`proto=udp` is refused.**
 * **ACLs need libnfs master** (section 6).
-* **`retrans` has no effect**; a timed out request is not resent.
+* **A timed out request is sent again `retrans` times, like a soft mount**,
+  also when the mount is `hard`; `retrans=0` means the default.
 * **A resent non-idempotent request may report a spurious error** after a
   reconnect (section 3.5).
 * **Credentials** are the daemon's uid and gid for every request; no
   Kerberos, no per-caller identity, no NLM locking.
-* **A busy server** that keeps answering `JUKEBOX` gives `EIO` after five
+* **A busy server** that keeps answering `JUKEBOX` gives `EAGAIN` after five
   attempts.
 * Several items that earlier versions of this design listed as gaps are
   fixed and covered by `t0021`: the root directory listing (#13), `touch -d`

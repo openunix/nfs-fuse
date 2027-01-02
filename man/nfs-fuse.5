@@ -58,7 +58,10 @@ and attributes for
 .TP
 .BI timeo= n ", " retrans= n
 The time to wait for a reply, in tenths of a second (NFSv3; default 600), and the
-number of retries (NFSv3: not used yet).
+number of times a request without a reply is sent again (NFSv3; default 3).
+After that the request fails; this is also so on a
+.B hard
+mount.
 .TP
 .BR soft ", " hard ", " intr ", " cto ", " ac ", " lock ", " acl ", " rdirplus ", ..."
 Accepted, as

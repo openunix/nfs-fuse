@@ -357,7 +357,7 @@ they were.
 
 Protocol operations return `0` or a **positive errno**. The NFS status codes are
 mapped near the code that receives them (`nfsstat3`/`nfsstat4` to errno).
-NFSv3 `NFS3ERR_JUKEBOX` is retried, then `EIO`. Notable NFSv4 mappings: `NFS4ERR_DELAY`/`GRACE` are retried, then `EAGAIN`;
+NFSv3 `NFS3ERR_JUKEBOX` is retried, then `EAGAIN`. Notable NFSv4 mappings: `NFS4ERR_DELAY`/`GRACE` are retried, then `EAGAIN`;
 `OPENMODE` is `EBADF`; `LOCKED` is `EAGAIN`; lost state (`EXPIRED`,
 `STALE_CLIENTID`, `BAD_STATEID`, ...) is recovered by reclaiming the open.
 `ENOSYS` means the protocol lacks the operation.
@@ -437,10 +437,8 @@ I/O), 696 (setgid `mknod`).
 
 * **Scalability**: one mount per process; NFSv4 COMPOUNDs go through one lock;
   one NFSv3 request per connection at a time.
-* **NFSv3**: writes are always `FILE_SYNC`, so there is no `COMMIT` and `fsync`
-  and `flush` do nothing; `proto=udp` is refused; the server name is resolved
-  to IPv4 only; `retrans` is parsed but not used; POSIX ACLs need libnfs
-  master.
+* **NFSv3**: `proto=udp` is refused; a request without a reply is sent again
+  `retrans` times, also on a `hard` mount; POSIX ACLs need libnfs master.
 * **NFSv4**: no ACLs. Just after a server start, requests wait (up to 150 s)
   for the server's grace period to end.
 * **Missing features**: file locking (NLM, NFSv4 locks), delegations, NFSv4.1+,
