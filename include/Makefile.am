@@ -1,7 +1,6 @@
 noinst_HEADERS = \
     acl.h  \
     conn.h  \
-    fstab.h  \
     hsfs.h  \
     hsfs_nfs_ops.h  \
     hsi_nfs3_rpc.h  \
@@ -11,8 +10,6 @@ noinst_HEADERS = \
     hsx_fuse.h  \
     log.h  \
     mount_constants.h  \
-    nfs_mntent.h  \
-    nfs_paths.h  \
     nls.h  \
     xcommon.h \
     hsfs/compiler.h \
