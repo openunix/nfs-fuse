@@ -21,6 +21,7 @@
 #ifndef _HSI_NFS_H_
 #define _HSI_NFS_H_
 
+#include <pthread.h>
 #include <hsfs.h>
 #include <hsfs/err.h>
 
@@ -85,6 +86,26 @@ static inline void nfs_init_fattr(struct nfs_fattr *attr)
 	attr->valid = 0;	/* This seems enough already */
 }
 
+/*
+ * UNSTABLE writes the server has not committed yet (NFSv3; NFSv4 keeps the
+ * same per open file).  They are kept until a COMMIT returns the verifier
+ * that the WRITEs returned; if it differs the server restarted and may have
+ * lost them, and they are sent again.  All of it is under lock.
+ */
+struct nfs_wext {
+	struct nfs_wext *next;
+	uint64_t off;
+	uint32_t len;
+	char data[];
+};
+
+struct nfs_wlog {
+	pthread_mutex_t lock;
+	struct nfs_wext *ext, **tail;
+	size_t bytes;
+	uint8_t verf[8];	/* valid while ext != NULL */
+};
+
 struct nfs_inode{
 	uint64_t fileid;
 	struct nfs_fh fh;
@@ -92,6 +113,8 @@ struct nfs_inode{
 	unsigned long attrtimeo;
 	struct hsfs_inode hsfs_inode;
 	uint64_t cookieverf;
+	/* NFSv3: UNSTABLE writes not committed yet, NULL until the first one */
+	struct nfs_wlog *wlog;
 	/* NFSv4 change attribute of the last attributes we took over */
 	uint64_t change_attr;
 	int change_valid;

@@ -48,6 +48,18 @@ struct hsfs_inode *nfs_alloc_inode(struct hsfs_super *sb _U_)
 
 void nfs_destroy_inode(struct hsfs_inode *inode)
 {
+	struct nfs_wlog *w = NFS_I(inode)->wlog;
+
+	if (w) {
+		while (w->ext) {
+			struct nfs_wext *e = w->ext;
+
+			w->ext = e->next;
+			free(e);
+		}
+		pthread_mutex_destroy(&w->lock);
+		free(w);
+	}
 	free(NFS_I(inode)->pname);
 	free(NFS_I(inode));
 }

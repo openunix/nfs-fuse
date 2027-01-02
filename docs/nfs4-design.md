@@ -89,7 +89,7 @@ file handles (`PUTFH` + operation).
      |   HSFS_NOP(sb, op, ...)
  sb->nops  (struct hsfs_nfs_ops)          chosen at mount time
      |                          \
- nfs3/hsfs_nfs3.c          nfs4/hsi_nfs4.c       attribute encoding/decoding,
+ nfs3/hsi_nfs3.c          nfs4/hsi_nfs4.c       attribute encoding/decoding,
  nfs3/hsfs_nfs3_rpc.c           |                open files, glue to the inode
                            nfs4/hsi_nfs4_rpc.c   COMPOUND building/parsing,
                                 |                client ID, state, event loop

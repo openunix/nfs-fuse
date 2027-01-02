@@ -39,7 +39,6 @@ Goals
 
 Non-goals
 
-* `UNSTABLE` writes and `COMMIT` (every write is `FILE_SYNC`, section 4).
 * NLM locking, Kerberos, per-caller credentials, `proto=udp`.
 * More than one request in flight on a connection, more than one mount per
   process.
@@ -49,7 +48,7 @@ Non-goals
 ```
   FUSE handlers (fuse/hsx_fuse_*.c)   -> sb->nops (struct hsfs_nfs_ops)
                                            |
-  nfs3/hsfs_nfs3.c     operations, mount, option parsing, error mapping,
+  nfs3/hsi_nfs3.c     operations, mount, option parsing, error mapping,
                        the dispatch table hsi_nfs3_ops
                                            |  hsi_nfs3_call(), hsi_nfs3_call_read(),
                                            |  hsi_nfs3_acl_call(), hsi_nfs3_mnt()
@@ -61,10 +60,10 @@ Non-goals
 
 | File | Content |
 |---|---|
-| `nfs3/hsfs_nfs3.c` | One function per NFSv3 procedure that the FUSE layer needs (`hsi_nfs3_getattr`, `_lookup`, `_read`, `_write`, `_readdir`, `_readdir_plus`, `_setattr`, `_create`, `_mkdir`, ...), the conversion of `fattr3` to `struct stat` and `struct nfs_fattr`, the errno table, the mount option parser, `nfs3_do_mount()` / `nfs3_do_unmount()`, and the `hsi_nfs3_ops` table. NFSv3 is stateless, so the table has no `open`, `release`, `fsync` or `flush`. |
+| `nfs3/hsi_nfs3.c` | One function per NFSv3 procedure that the FUSE layer needs (`hsi_nfs3_getattr`, `_lookup`, `_read`, `_write`, `_readdir`, `_readdir_plus`, `_setattr`, `_create`, `_mkdir`, ...), the conversion of `fattr3` to `struct stat` and `struct nfs_fattr`, the errno table, the mount option parser, `nfs3_do_mount()` / `nfs3_do_unmount()`, and the `hsi_nfs3_ops` table. NFSv3 is stateless, so the table has no `open` or `release`. |
 | `nfs3/hsfs_nfs3_rpc.c`, `include/hsfs_nfs3_rpc.h` | The libnfs transport (section 3). Knows nothing of `hsfs_inode`; the operations know nothing of libnfs's memory rules. |
 | `include/nfs3.h` | Includes the libnfs headers (`libnfs-raw-nfs.h`, `libnfs-raw-mount.h`) and defines the `NFSPROC3_*` names for the `NFS3_*` constants. |
-| `nfs3/hsi_acl3.c` | POSIX ACL in memory and its conversion to and from the xattr format (`posix_acl_to_xattr()` and friends). Used by the NFS_ACL code in `hsfs_nfs3.c`. |
+| `nfs3/hsi_acl3.c` | POSIX ACL in memory and its conversion to and from the xattr format (`posix_acl_to_xattr()` and friends). Used by the NFS_ACL code in `hsi_nfs3.c`. |
 | `nfs3/fstab.c`, `nfs3/nfs_mntent.c` | `/etc/fstab` and mtab parsing for the mount helper; no RPC. |
 
 An operation builds the libnfs argument structure (`GETATTR3args`,
@@ -185,14 +184,30 @@ the xid on resend has not been verified.
 In both cases a hook replaces the generic copy-out: it records the status,
 the byte count (clamped to the requested count) and the EOF flag.
 
-**WRITE** goes through `hsi_nfs3_call()` with the buffer in `WRITE3args`.
-Every write is `FILE_SYNC`: no log of unstable data is kept to resend after a
-server reboot (the write verifier changes), and nothing sends `COMMIT`, so an
-`UNSTABLE` write could be lost silently. The consequence is that data is
-stable on the server when `write()` returns. The FUSE `fsync` and `flush`
-handlers find no `fsync` or `flush` entry in `hsi_nfs3_ops`: `flush` does
-nothing and `fsync` answers `ENOSYS`, which the kernel turns into success. A
-`COMMIT` wrapper exists in the procedure table but no operation uses it.
+**WRITE** goes through `hsi_nfs3_call()` with the buffer in `WRITE3args`
+(`nfs3_write_rpc()`; the attributes of the reply are taken over with the wcc
+data, see design.md). It is sent `UNSTABLE` and the data is kept in a log per
+inode (`struct nfs_wlog`, made at the first unstable write, a list of
+offset/length/data extents) until a `COMMIT` returns the write verifier that the
+`WRITE`s returned:
+
+* the `COMMIT` (offset 0, count 0: the whole file) is sent at `fsync`, at
+  `flush` (every `close()`, an error is reported to the closing process),
+  before a `SETATTR` that changes the size (a resend must not bring back data
+  that was cut off) and when 4 MiB are waiting;
+* if the verifier of the `COMMIT` is not the one of the `WRITE`s, or a later
+  `WRITE` returns another one, the server restarted and may have lost the data:
+  the log is sent again, `FILE_SYNC`. A `WRITE` that answers `FILE_SYNC` on its
+  own (the server does not do unstable writes) is not logged;
+* a write that must be synchronous (direct I/O) is sent `FILE_SYNC`, after a
+  `COMMIT` of what is waiting, so that a resend of the old data cannot come
+  after it and undo it;
+* a failed `COMMIT` keeps the log; the next `fsync` or `close` tries again.
+
+All of it is under a mutex of the log. NFSv3 has no release operation: the
+data is committed at the last `flush`, which the kernel sends before every
+release. The environment variable `NFS_FUSE_TEST_FLIP_VERIFIER=n` makes the
+first `n` `COMMIT`s look as if the server had restarted (used by `t0029`).
 
 `rsize` and `wsize` start at 64 KiB, may be set by options, and are then
 adjusted from `FSINFO`: the preferred sizes are used when unset, both are
@@ -279,7 +294,7 @@ replies refresh the inode (`hsi_nfs3_wcc2fattr()`, `hsi_nfs3_post2fattr()`).
   `AC_CHECK_LIB` for the NFSv4 and NFSv3 entry points) and defines
   `HAVE_RPC_NFS3_TASK` and `HAVE_RPC_NFSACL3` as described above. libtirpc
   and `rpcgen` are not needed.
-* `nfs3/Makefile.am` builds `libhsi_nfs3.a` from `hsfs_nfs3.c`,
+* `nfs3/Makefile.am` builds `libhsi_nfs3.a` from `hsi_nfs3.c`,
   `hsfs_nfs3_rpc.c`, `fstab.c`, `nfs_mntent.c` and `hsi_acl3.c`.
   `include/hsfs_nfs3_rpc.h` and `include/nfs3.h` are shipped in the tarball.
 * CI builds against the distribution's libnfs (5.0.2) and against the latest
@@ -306,6 +321,12 @@ NFSv3 (mountd v3); they are skipped (exit 77) otherwise.
   not client bugs (server-set atime, tests that need a block device, device
   nodes on a `nodev` FUSE mount, handles that survive a remount, two mounts
   expecting kernel cache coherence).
+* `tests/t0029-nfs3-unstable.sh`: the counterpart of `t0020`. The server's
+  `proc3` counters (`/proc/net/rpc/nfsd`) show one `COMMIT` for a file and
+  several while writing 12 MB, `fsync` committing before the close, overlapping
+  and sparse writes, a truncate after writes, two descriptors on one file,
+  close after unlink, and (with `NFS_FUSE_TEST_FLIP_VERIFIER`) the data being
+  sent again.
 * `tests/t0027-cache-coherency.sh`: two mounts of one export stand for two
   clients; a file held open on the first is changed through the second, and
   the first must not serve its cached data (NFSv3 wcc data of an own write,
@@ -346,7 +367,7 @@ reconnect is not covered by `make check`.
 * Several items that earlier versions of this design listed as gaps are
   fixed and covered by `t0021`: the root directory listing (#13), `touch -d`
   with an explicit time (#14), and data reaching the server on `fsync` and
-  `close` (writes are `FILE_SYNC`).
+  `close` (`COMMIT`, see section 4).
 
 ## 11. History
 

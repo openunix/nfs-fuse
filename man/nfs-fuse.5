@@ -160,6 +160,14 @@ and
 .B system.posix_acl_default
 extended attributes. Other extended attributes are refused with
 .BR ENOTSUP .
+Writes are sent as
+.B UNSTABLE
+writes (direct I/O writes as
+.BR FILE_SYNC )
+and kept in memory until a
+.B COMMIT
+makes them stable, at the same points as for NFSv4 below; if the server's
+write verifier changes, the data is sent again.
 .SS NFSv4.0
 Speaks COMPOUND over a single TCP connection (the transport is libnfs;
 libnfs 5.0.2 or later is needed). The client sets up its own client
@@ -246,9 +254,7 @@ with ID mapping off, which is the default for
 .BR AUTH_SYS ).
 .SH LIMITATIONS
 File locking (NLM, NFSv4 locks), delegations, NFSv4.1 and later, and
-Kerberos are not supported. NFSv3 has no
-.BR fsync (2)
-support, and an explicit time given to
+Kerberos are not supported. An explicit time given to
 .BR touch \ \-d
 is not applied correctly on NFSv3.
 Only one mount per process is supported.

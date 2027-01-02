@@ -7,6 +7,11 @@ Unreleased
     them as before, NFSv4 reads the transfer sizes and the attribute cache
     times (#9).  NFSv3 with a plain libfuse option such as "ro" or "noatime"
     failed; it works now.  proto=udp is refused with a message for both.
+  NFSv3
+  * Writes are UNSTABLE and COMMITted at fsync, close, size changes and when
+    4 MB are waiting, as for NFSv4; if the server's write verifier changes the
+    data is sent again.  Direct I/O writes are FILE_SYNC.  fsync and flush no
+    longer do nothing.  (t0029)
   Caching
   * A file that another client changed is no longer served from the kernel's
     cache of this one: the attributes of every reply are compared with those
@@ -18,6 +23,7 @@ Unreleased
     contrib/libnfs (8.1.0) and links it in statically; the default is still
     the system's libnfs.  It needs cmake and the checked-out submodule.
   Tests
+  * t0029: NFSv3 UNSTABLE writes and COMMIT.
   * t0028: mount options, NFSv3 and NFSv4.
   * t0027: cache coherence between two mounts, NFSv3 and NFSv4.
   * t0026: NFSv3 POSIX ACL round trip with libnfs 8.1.0 (skipped unless the
