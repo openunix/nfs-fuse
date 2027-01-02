@@ -23,7 +23,6 @@
 #include "nls.h"
 #include "utils/mount/parse_dev.h"
 #include "mount_constants.h"
-#include "nfs_mntent.h"
 
 int __INIT_DEBUG = 0;
 

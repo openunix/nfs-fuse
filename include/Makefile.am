@@ -10,7 +10,6 @@ noinst_HEADERS = \
     hsx_fuse.h  \
     log.h  \
     mount_constants.h  \
-    nfs_mntent.h  \
     nls.h  \
     xcommon.h \
     hsfs/compiler.h \
