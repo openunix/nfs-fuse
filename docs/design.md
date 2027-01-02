@@ -51,8 +51,9 @@ MOUNT and NFS_ACL as RPC programs, NFSv4 as COMPOUNDs. There is no RPC or XDR
 code of our own and no libtirpc.
 
 pjdfstest (the C and the Rust version) pass on an NFSv4 mount apart from one
-test that the server's file system cannot do, and the curated xfstests list
-passes on both protocols (section 14).
+test that the server's file system cannot do, and on an NFSv3 mount apart from
+a test that sets a time after 2106 (NFSv3 time stamps are unsigned 32 bit
+seconds). The curated xfstests list passes on both protocols (section 14).
 
 ## 2. Source layout
 
@@ -411,6 +412,12 @@ means skipped; each is limited to 900 s):
 | `t0024` | silly rename, NFSv3 and NFSv4 |
 | `t0025` | NFSv4 open/close race on a shared stateid |
 | `t0026` | NFSv3 POSIX ACL round trip (`setfacl`/`getfacl`, default ACLs) with libnfs 8.1.0 (`--with-internal-libnfs`, `contrib/libnfs`); skipped unless that submodule is checked out |
+| `t0027` | cache coherence between two mounts of one export, NFSv3 and NFSv4 |
+| `t0028` | mount options, NFSv3 and NFSv4 |
+| `t0029` | NFSv3 `UNSTABLE` writes, `COMMIT`, verifier resend |
+| `t0030` | NFSv3 recovery: the server restarts (uncommitted data is sent again) |
+| `t0031` | NFSv3 IPv6 address, `retrans` |
+| `t0032`, `t0033` | the C and the Rust pjdfstest over NFSv3 |
 
 The server tests need root, `/dev/fuse`, `fusermount3`, `exportfs` and a running
 NFS server; otherwise they skip. They export a scratch directory of the local
@@ -422,7 +429,9 @@ submodules, not fetched by default). `t0016`/`t0017` skip unless the submodule
 is checked out; they take a few minutes. Results (RHEL 9, `nfsd` on XFS): C
 8796 of 8798 pass (`symlink/03` needs a 4095 byte symlink target, which XFS
 refuses by itself); Rust 383 passed, none failed, 14 skipped (they need a
-read-only remount). `contrib/README.md` says how to run them by hand.
+read-only remount). Over NFSv3 (`t0032`, `t0033`) the same, except
+`utimensat/09` and `utimensat::y2038`, which set a time after 2106: NFSv3 time
+stamps are unsigned 32 bit seconds, so they are tolerated there. `contrib/README.md` says how to run them by hand.
 
 **xfstests** live in `contrib/xfstests` (git submodule). `t0023` runs a curated
 list of generic tests that pass and finish quickly; `XFSTESTS_ARGS="-g quick"`

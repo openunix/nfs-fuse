@@ -43,7 +43,11 @@ grep -E "FAILED" -A2 "$WORK/run.log" | head -40
 
 n=0; failed_any=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed_any=1; fi; }
-grep -q '^Summary: 0 failed' "$WORK/run.log";      ok $? "no failed test ($(grep '^Summary' "$WORK/run.log"))"
+# over NFSv3 (t0033) the year 2038 test sets a time after 2106: NFSv3 time
+# stamps are unsigned 32 bit seconds
+failed=$(awk '/ FAILED$/ {print $1}' "$WORK/run.log")
+[ "${NFS_FUSE_TEST_NFSVERS:-4}" = 3 ] && failed=$(echo "$failed" | grep -v '^utimensat::y2038$')
+grep -q '^Summary: ' "$WORK/run.log" && [ -z "$failed" ];  ok $? "no failed test${failed:+: $(echo $failed)} ($(grep '^Summary' "$WORK/run.log"))"
 mountpoint -q "$MNT";                              ok $? "still mounted at the end"
 fusermount3 -u "$MNT" 2>/dev/null
 for _ in $(seq 1 50); do pgrep -f "nfs-fuse .*$MNT" >/dev/null || break; sleep 0.2; done

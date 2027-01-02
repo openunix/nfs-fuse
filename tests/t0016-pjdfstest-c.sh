@@ -2,8 +2,10 @@
 # The C pjdfstest (contrib/pjdfstest-c) on an NFSv4 mount of nfs-fuse.
 # Skipped unless that submodule is checked out.  About 4 minutes.
 #
-# The only failure tolerated is symlink/03: it needs a 4095 byte symlink target,
-# which some server file systems (XFS: about 1 KB) refuse by themselves.
+# The failures tolerated are symlink/03: it needs a 4095 byte symlink target,
+# which some server file systems (XFS: about 1 KB) refuse by themselves; and,
+# over NFSv3 (NFS_FUSE_TEST_NFSVERS=3, t0032), utimensat/09: it sets a time
+# after 2106 and NFSv3 time stamps are unsigned 32 bit seconds.
 
 . "$(dirname "$0")/pjdfstest-common.sh"
 need_submodule contrib/pjdfstest-c/pjdfstest.c
@@ -26,7 +28,9 @@ tail -3 "$WORK/prove.log"
 # failed test files: "tests/<dir>/<nn>.t (Wstat: W Tests: T Failed: F)" with W or F not 0
 failed=$(sed -n '/Test Summary Report/,$p' "$WORK/prove.log" |
 	awk '/\.t +\(Wstat: /{ w=$3; sub(/\)/,"",w); f=$7; sub(/\)/,"",f); if (w != 0 || f != 0) { n=$1; sub(/.*\/tests\//,"",n); sub(/\.t$/,"",n); print n } }')
-unexpected=$(echo "$failed" | grep -v '^symlink/03$' | grep -v '^$')
+tolerated='^symlink/03$'
+[ "${NFS_FUSE_TEST_NFSVERS:-4}" = 3 ] && tolerated="$tolerated|^utimensat/09\$"
+unexpected=$(echo "$failed" | grep -Ev "$tolerated" | grep -v '^$')
 
 n=0; failed_any=0
 ok() { n=$((n + 1)); if [ "$1" = 0 ]; then echo "ok $n - $2"; else echo "not ok $n - $2"; failed_any=1; fi; }

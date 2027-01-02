@@ -14,7 +14,9 @@ TESTS = t0010-cmdline-dry-run.sh t0011-fake-debug-mount.sh \
 	t0028-mount-options.sh \
 	t0029-nfs3-unstable.sh \
 	t0030-nfs3-restart.sh \
-	t0031-nfs3-gaps.sh
+	t0031-nfs3-gaps.sh \
+	t0032-pjdfstest-c-nfs3.sh \
+	t0033-pjdfstest-rust-nfs3.sh
 
 # A test that hangs (a stuck mount, a dead server) must fail, with its log,
 # instead of blocking "make check" forever.

@@ -19,6 +19,10 @@ void  hsx_fuse_lookup(fuse_req_t req, fuse_ino_t ino, const char *name)
 		err = ENOENT;
 		goto out;
 	}
+	if (strlen(name) > NAME_MAX) {
+		err = ENAMETOOLONG;
+		goto out;
+	}
 
 	err = HSFS_NOP(parent->sb, lookup, parent,&child,name);
 
