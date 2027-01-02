@@ -195,8 +195,8 @@ int hsi_nfs3_fattr2stat(struct fattr3 *attr, struct stat *st)
 	st->st_ctime = (time_t) (attr->ctime.seconds);
 
 	ST_ATIM_NSEC_SET(st, attr->atime.nseconds);
-	ST_MTIM_NSEC_SET(st, attr->atime.nseconds);
-	/* Don't we need ctime? */
+	ST_MTIM_NSEC_SET(st, attr->mtime.nseconds);
+	ST_CTIM_NSEC_SET(st, attr->ctime.nseconds);
 
  out:
 	DEBUG_OUT("with errno %d.\n", err);
@@ -684,6 +684,9 @@ hsi_nfs3_mknod(struct hsfs_inode *parent, struct hsfs_inode **new,
 
 	// determin the type of the file
 	switch(mode&S_IFMT){
+		case S_IFREG:
+			/* MKNOD cannot make a regular file (RFC 1813), CREATE can */
+			return hsi_nfs3_create(parent, new, name, mode & ~S_IFMT);
 		case S_IFCHR:
 			args.what.type=NF3CHR;
 			goto sattrs;
@@ -710,7 +713,9 @@ pipe_sattrs:
 					set_mode3_u.mode=mode & 0xfff;
 
 			break;
-		default : break;
+		default :
+			err = EINVAL;
+			goto out2;
 	}
 	err=hsi_nfs3_call(sb,NFSPROC3_MKNOD,&args,&res,&rep);
 	if(err)

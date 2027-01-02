@@ -428,10 +428,10 @@ read-only remount). `contrib/README.md` says how to run them by hand.
 list of generic tests that pass and finish quickly; `XFSTESTS_ARGS="-g quick"`
 runs a whole group. `tests/xfstests.expected-failures` lists the failures that
 are not bugs of the client (the server sets the access time, no block device,
-FUSE mounts are `nodev`, file handles do not survive a remount). Over NFSv3 a
-few more tests fail for known reasons: generic/258 (negative timestamps),
-393, 423 (`statx` ctime nanoseconds), 647 and 729 (mmap of a hole with direct
-I/O), 696 (setgid `mknod`).
+FUSE mounts are `nodev`, file handles do not survive a remount). Over NFSv3
+generic/258 fails as well: NFSv3 time stamps are unsigned 32 bit, so dates
+before 1970 wrap around (it is in the list). Everything else in the list
+passes over both versions.
 
 ## 15. Known limitations
 
