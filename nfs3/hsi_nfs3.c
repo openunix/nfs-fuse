@@ -741,23 +741,35 @@ out2:
 /* ---- from hsi_nfs3_mount.c ---- */
 #define NFS_MOUNT_TCP		0x0001
 
+/*
+ * Check that the name resolves, IPv6 as well as IPv4 (libnfs connects by name).
+ * @saddr gets the IPv4 address when there is one.
+ */
 static int hsi_gethostbyname(const char *hostname, struct sockaddr_in *saddr)
 {
-	struct hostent *hp = NULL;
+	struct addrinfo hints, *res, *ai;
+	int rc;
 
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	rc = getaddrinfo(hostname, NULL, &hints, &res);
+	if (rc) {
+		ERR("mount: can't get address for %s: %s.", hostname,
+		    gai_strerror(rc));
+		return rc == EAI_SYSTEM ? errno : EINVAL;
+	}
+	memset(saddr, 0, sizeof(*saddr));
 	saddr->sin_family = AF_INET;
-	if (!inet_aton(hostname, &saddr->sin_addr)) {
-		if ((hp = gethostbyname(hostname)) == NULL) {
-			ERR("mount: can't get address for %s.", hostname);
-			return errno;
-		} else {
-			if (hp->h_length > (int)sizeof(*saddr)) {
-				ERR("mount: got bad hp->h_length.");
-				hp->h_length = sizeof(*saddr);
-			}
-			memcpy(&saddr->sin_addr, hp->h_addr, hp->h_length);
+	for (ai = res; ai; ai = ai->ai_next) {
+		if (ai->ai_family == AF_INET) {
+			memcpy(&saddr->sin_addr,
+			       &((struct sockaddr_in *)ai->ai_addr)->sin_addr,
+			       sizeof(saddr->sin_addr));
+			break;
 		}
 	}
+	freeaddrinfo(res);
 	return 0;
 }
 
@@ -1239,6 +1251,7 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 		ERR("Connect to the NFSv3 server failed: %d.", ret);
 		goto umnt_fail;
 	}
+	hsi_nfs3_conn_set_retrans(super->conn, super->retrans);
 	ret = hsi_nfs3_conn_null(super->conn);
 	if (ret) {
 		ERR("Ping remote NFSv3 failed: %d.", ret);
@@ -1253,6 +1266,8 @@ int nfs3_do_mount(struct hsfs_cmdline_opts *hsfs_opts,
 		hsi_nfs3_conn_close(super->acl_conn);
 		super->acl_conn = NULL;
 		INFO("Not supported ACL.");
+	} else {
+		hsi_nfs3_conn_set_retrans(super->acl_conn, super->retrans);
 	}
 #else
 	INFO("NFS_ACL is disabled: this libnfs has no client for it.");
@@ -2116,8 +2131,9 @@ static const struct {
 	   { NFS3ERR_TOOSMALL,   -ETOOSMALL      	},
 	   { NFS3ERR_SERVERFAULT,-EREMOTEIO      	},
 	   { NFS3ERR_BADTYPE,    -EBADTYPE       	},
-	   { NFS3ERR_JUKEBOX,    -EJUKEBOX       	},
 	   */
+	/* still busy after the retries (the server asked to try again later) */
+	{ NFS3ERR_JUKEBOX,      EAGAIN         	},
 	{ -1,                   EIO           	}
 };
 

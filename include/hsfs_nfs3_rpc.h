@@ -52,6 +52,7 @@ int hsi_nfs3_acl_call(struct hsfs_super *sb, int proc, void *args, void *res,
 #endif
 
 /* MOUNT protocol: root file handle of @dirpath; @fh is malloc()ed. */
+void hsi_nfs3_conn_set_retrans(struct h3_conn *c, int retrans);
 int hsi_nfs3_mnt(const char *host, int port, int timeo_ds, const char *dirpath,
 		 uint8_t **fh, uint32_t *fhlen, int *status);
 void hsi_nfs3_umnt(const char *host, int port, int timeo_ds,

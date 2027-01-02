@@ -12,6 +12,10 @@ Unreleased
     4 MB are waiting, as for NFSv4; if the server's write verifier changes the
     data is sent again.  Direct I/O writes are FILE_SYNC.  fsync and flush no
     longer do nothing.  (t0029)
+  * IPv6: the server can be an IPv6 address or name (NFSv3 resolved IPv4 only).
+  * retrans: a request without a reply within timeo is sent again, retrans
+    times (it was ignored); a server that stays busy (NFS3ERR_JUKEBOX) now gives
+    EAGAIN instead of EIO.  (#50, t0031)
   Caching
   * A file that another client changed is no longer served from the kernel's
     cache of this one: the attributes of every reply are compared with those
@@ -23,6 +27,7 @@ Unreleased
     contrib/libnfs (8.1.0) and links it in statically; the default is still
     the system's libnfs.  It needs cmake and the checked-out submodule.
   Tests
+  * t0031: NFSv3 IPv6 address and retrans.
   * t0030: NFSv3 and a server restart: uncommitted data is sent again.
   * t0029: NFSv3 UNSTABLE writes and COMMIT.
   * t0028: mount options, NFSv3 and NFSv4.

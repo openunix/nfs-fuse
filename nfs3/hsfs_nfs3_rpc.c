@@ -25,6 +25,7 @@ struct h3_conn {
 	pthread_mutex_t lock;	/* one request in flight, libnfs is not thread safe */
 	char *host;
 	int port, program, version, timeo_ds;
+	int retrans;		/* resends after a timeout, see hsi_nfs3_conn_set_retrans() */
 };
 
 struct sync_call {
@@ -206,6 +207,13 @@ fail:
 	return err;
 }
 
+/* The number of times a request is sent again when no reply came within timeo. */
+void hsi_nfs3_conn_set_retrans(struct h3_conn *c, int retrans)
+{
+	if (c)
+		c->retrans = retrans > 0 ? retrans : 0;
+}
+
 void hsi_nfs3_conn_close(struct h3_conn *c)
 {
 	if (!c)
@@ -288,9 +296,41 @@ void hsi_nfs3_rep_free(struct h3_rep *rep)
 	}
 }
 
+/*
+ * Test hook: NFS_FUSE_TEST_TIMEOUTS names a file with a number; while it is
+ * above zero each request is sent but its wait ends at once as if the reply
+ * had not come in time (the number is counted down).
+ */
+static int test_timeout(void)
+{
+	const char *path = getenv("NFS_FUSE_TEST_TIMEOUTS");
+	static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+	int n = 0, hit = 0;
+	FILE *f;
+
+	if (!path)
+		return 0;
+	pthread_mutex_lock(&m);
+	if ((f = fopen(path, "r"))) {
+		if (fscanf(f, "%d", &n) != 1)
+			n = 0;
+		fclose(f);
+	}
+	if (n > 0 && (f = fopen(path, "w"))) {
+		fprintf(f, "%d\n", n - 1);
+		fclose(f);
+		hit = 1;
+	}
+	pthread_mutex_unlock(&m);
+	return hit;
+}
+
 static int wait_reply(struct h3_conn *c, struct sync_call *sc)
 {
 	time_t deadline = time(NULL) + c->timeo_ds / 10 + 1;
+
+	if (test_timeout())
+		return ETIMEDOUT;
 
 	while (!sc->done) {
 		struct pollfd pfd;
@@ -316,7 +356,7 @@ static int call_on(struct h3_conn *c,
 		   int (*queue)(struct rpc_context *, rpc_cb, void *, void *),
 		   void *args, struct sync_call *tmpl, int *nfsstat)
 {
-	int reconnects = 0, jukebox = 0, err;
+	int reconnects = 0, jukebox = 0, timeouts = 0, err;
 
 	for (;;) {
 		struct sync_call *sc = malloc(sizeof(*sc));
@@ -338,11 +378,18 @@ static int call_on(struct h3_conn *c,
 			if (err == EIO && ++reconnects <= 3 &&
 			    conn_reconnect(c) == 0)
 				again = 1;
+			/* no reply in time: send it again, at most "retrans" times */
+			else if (err == ETIMEDOUT && ++timeouts <= c->retrans &&
+				 conn_reconnect(c) == 0)
+				again = 1;
 		} else if (sc->rpc_status != RPC_STATUS_SUCCESS) {
 			err = sc->rpc_status == RPC_STATUS_TIMEOUT ?
 				ETIMEDOUT : EIO;
 			if (err == EIO && ++reconnects <= 3 &&
 			    conn_reconnect(c) == 0)
+				again = 1;
+			else if (err == ETIMEDOUT && ++timeouts <= c->retrans &&
+				 conn_reconnect(c) == 0)
 				again = 1;
 			free(sc);
 		} else {
