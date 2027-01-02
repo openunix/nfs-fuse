@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Release: builds the source tarball and publishes a GitHub release.
+#
+# How to cut a release (see also CONTRIBUTING.md):
+#   1. ./.github/scripts/bump-version.sh X.Y.Z   on a branch (version, man pages,
+#      NEWS heading), open a PR, merge it when CI is green.
+#   2. Actions > Release > Run workflow, version X.Y.Z.  It checks the version,
+#      builds and tests the tarball, tags the commit vX.Y.Z and publishes the
+#      release, with the NEWS section as the notes.
+#      "dry run" does the build and the checks only (no tag, no release).
+#   Or tag by hand (for a signed tag) and push it: git tag -s vX.Y.Z -m
+#   "nfs-fuse X.Y.Z" && git push origin vX.Y.Z; the same checks and the release
+#   follow.
+name: Release
+
+on:
+  push:
+    tags: [ "v[0-9]*" ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, X.Y.Z (must be the one in configure.ac)"
+        required: true
+        type: string
+      dry_run:
+        description: "Build and check only: no tag, no release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Version
+      id: v
+      env:
+        EVENT: ${{ github.event_name }}
+        INPUT: ${{ inputs.version }}
+        REF_NAME: ${{ github.ref_name }}
+      run: |
+        if [ "$EVENT" = push ]; then
+          ver=${REF_NAME#v}
+        else
+          ver=${INPUT#v}
+        fi
+        echo "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+          || { echo "::error::'$ver' is not X.Y.Z"; exit 1; }
+        echo "version=$ver" >> "$GITHUB_OUTPUT"
+
+    - name: Check the sources say this version
+      env:
+        VER: ${{ steps.v.outputs.version }}
+      run: |
+        cfg=$(sed -n 's/^AC_INIT(\[nfs-fuse\], \[\([^]]*\)\].*/\1/p' configure.ac)
+        [ "$cfg" = "$VER" ] \
+          || { echo "::error::configure.ac has version '$cfg', not $VER (run .github/scripts/bump-version.sh $VER)"; exit 1; }
+        grep -q "^$VER (" NEWS \
+          || { echo "::error::NEWS has no '$VER (date)' section"; exit 1; }
+        grep -q "nfs-fuse $VER\"" man/nfs-fuse.5 man/mount.nfs-fuse.8 \
+          || { echo "::error::man pages are not at $VER"; exit 1; }
+        if git rev-parse -q --verify "refs/tags/v$VER" >/dev/null && [ "$GITHUB_EVENT_NAME" != push ]; then
+          echo "::error::tag v$VER exists already"; exit 1
+        fi
+        # a release comes from main
+        git fetch -q origin main
+        git merge-base --is-ancestor HEAD origin/main \
+          || { echo "::error::this commit is not on main"; exit 1; }
+
+    - name: Continuous integration is green on this commit
+      if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        # the checks of the last push to main (ubuntu-build.yml); wait for
+        # a running one, refuse a failed one
+        sha=$(git rev-parse HEAD)
+        for i in $(seq 1 60); do
+          out=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" \
+                --jq '[.check_runs[] | select(.name != "release")] | {n: length, bad: [.[] | select(.status=="completed" and ((.conclusion=="success" or .conclusion=="skipped" or .conclusion=="neutral") | not))] | length, open: [.[] | select(.status!="completed")] | length}')
+          echo "$out"
+          n=$(echo "$out" | jq .n); bad=$(echo "$out" | jq .bad); open=$(echo "$out" | jq .open)
+          [ "$bad" -gt 0 ] && { echo "::error::checks of $sha failed"; exit 1; }
+          [ "$n" -gt 0 ] && [ "$open" -eq 0 ] && exit 0
+          sleep 30
+        done
+        echo "::error::checks of $sha did not finish"; exit 1
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          libfuse3-dev libkrb5-dev libnfs-dev autoconf automake libtool pkg-config
+
+    - name: Build the tarball (make distcheck)
+      env:
+        VER: ${{ steps.v.outputs.version }}
+      run: |
+        ./autogen.sh
+        ./configure --prefix=/usr --sbindir=/sbin
+        make distcheck VERBOSE=1
+        ls -l "nfs-fuse-$VER.tar.gz"
+        sha256sum "nfs-fuse-$VER.tar.gz" | tee "nfs-fuse-$VER.tar.gz.sha256"
+
+    - name: Release notes from NEWS
+      env:
+        VER: ${{ steps.v.outputs.version }}
+      run: |
+        # the lines of the section "VER (date)" up to the next heading
+        awk -v v="$VER" '
+          $0 ~ "^" v " \\(" { on = 1; next }
+          on && /^[^ \t]/ { exit }
+          on { print }' NEWS | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > notes.md
+        [ -s notes.md ] || { echo "::error::the NEWS section of $VER is empty"; exit 1; }
+        {
+          echo
+          echo "Checksum: \`nfs-fuse-$VER.tar.gz\` sha256 $(cut -d' ' -f1 "nfs-fuse-$VER.tar.gz.sha256")."
+        } >> notes.md
+        cat notes.md
+
+    - name: Tag
+      if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+      env:
+        VER: ${{ steps.v.outputs.version }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git tag -a "v$VER" -m "nfs-fuse $VER"
+        git push origin "v$VER"
+
+    - name: Publish the release
+      if: github.event_name == 'push' || !inputs.dry_run
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VER: ${{ steps.v.outputs.version }}
+      run: |
+        gh release create "v$VER" \
+          "nfs-fuse-$VER.tar.gz" "nfs-fuse-$VER.tar.gz.sha256" \
+          --verify-tag --title "nfs-fuse $VER" --notes-file notes.md --latest
+
+    - name: Dry run result
+      if: github.event_name == 'workflow_dispatch' && inputs.dry_run
+      env:
+        VER: ${{ steps.v.outputs.version }}
+      run: |
+        echo "Dry run: $VER builds and its notes are ready; no tag, no release."
+        echo "### Dry run of $VER" >> "$GITHUB_STEP_SUMMARY"
+        cat notes.md >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
 nfs-fuse NEWS -- release notes, newest first.
 
-Unreleased
+0.3.7 (2027-01-02)
   Mount options
   * The NFS options of nfs(5) (rsize, wsize, actimeo, acregmin, ..., soft,
     hard, tcp, proto=tcp) are no longer rejected by libfuse: NFSv3 applies

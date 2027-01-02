@@ -2,7 +2,7 @@
 # Process this file with autoconf to produce a configure script.
 
 AC_PREREQ([2.69])
-AC_INIT([nfs-fuse], [0.3.6], [steve.shuo.feng@gmail.com])
+AC_INIT([nfs-fuse], [0.3.7], [steve.shuo.feng@gmail.com])
 AC_CONFIG_SRCDIR([fuse/hsfs_main.c])
 AC_CONFIG_HEADERS([include/config.h])
 AC_CONFIG_AUX_DIR([.])

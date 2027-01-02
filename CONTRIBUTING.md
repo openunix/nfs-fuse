@@ -34,3 +34,19 @@ every reply that carries an inode adds one to the inode's lookup count; see
 `docs/design.md`.
 
 Every file needs a licence and a copyright: an `SPDX-License-Identifier` line in the file, or an entry in `REUSE.toml` for files that cannot carry one. CI runs `reuse lint` (`pip install reuse`, then `reuse lint` in the top directory).
+
+## Releases
+
+1. On a branch run `.github/scripts/bump-version.sh X.Y.Z`. It sets the version
+   in `configure.ac` and the two man pages and dates the `Unreleased` section of
+   `NEWS`. Check that `NEWS` says what changed, open a pull request, and merge
+   it when CI is green.
+2. In GitHub, Actions, Release, "Run workflow" with version `X.Y.Z`. It checks
+   that the sources have that version, that the commit is on `main` and that its
+   CI is green, runs `make distcheck`, tags the commit `vX.Y.Z` and publishes
+   the release with `nfs-fuse-X.Y.Z.tar.gz`, its `.sha256`, and the `NEWS`
+   section as the notes. "dry run" stops after the checks and the build.
+
+For a signed tag, push it yourself instead of step 2
+(`git tag -s vX.Y.Z -m "nfs-fuse X.Y.Z" && git push origin vX.Y.Z`); the same
+workflow builds and publishes the release.
